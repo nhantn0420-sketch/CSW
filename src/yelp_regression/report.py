@@ -87,6 +87,8 @@ def collect(cfg: dict[str, Any]) -> tuple[pd.DataFrame, list[str]]:
             "test_out_of_range_rate": test["out_of_range_rate"] if valid else None,
             "test_spearman": test["spearman"] if valid else None,
             "train_seconds": tr_eff.get("train_seconds"), "train_device": tr_eff.get("gpu_name") or tr_eff.get("device"),
+            # resumed runs: train_seconds only covers the segment after resuming (Trainer train_runtime)
+            "train_resumed_from": (Path(st["resumed_from"]).name if st.get("resumed_from") else None),
             "precision": tr_eff.get("precision"), "total_params": tr_eff.get("total_params"),
             "trainable_params": tr_eff.get("trainable_params"),
             "model_size_bytes": tr_eff.get("best_model_size_bytes") or tr_eff.get("model_size_bytes"),
@@ -453,15 +455,26 @@ def followup_head_section(cfg, all_runs: pd.DataFrame, out: Path, figs: Path) ->
                              "test_rmse": r["test_rmse"] if r["test_status"] == "COMPLETE" else None,
                              "test_r2": r["test_r2"] if r["test_status"] == "COMPLETE" else None,
                              "total_params": r["total_params"], "train_seconds": r["train_seconds"],
-                             "latency_ms": r["latency_b1_e2e_median_ms"]})
+                             "train_resumed_from": r["train_resumed_from"], "train_device": r["train_device"],
+                             "latency_ms": r["latency_b1_e2e_median_ms"], "inference_device": r["inference_device"]})
     comp = pd.DataFrame(rows)
     comp.to_csv(out / "head_comparison.csv", index=False)
-    lines += ["| Encoder | Head | Exp | Val MAE | Test MAE | Test RMSE | Test R² | Params | Train time |",
-              "|---|---|---|---:|---:|---:|---:|---:|---:|"]
+    lines += ["| Encoder | Head | Exp | Val MAE | Test MAE | Test RMSE | Test R² | Params | Train time | Train GPU* |",
+              "|---|---|---|---:|---:|---:|---:|---:|---:|---|"]
+    resumed = []
     for _, r in comp.iterrows():
+        t = _fmt_time(r["train_seconds"])
+        if pd.notna(r["train_resumed_from"]):
+            resumed.append(f"{r['experiment_id']} (from `{r['train_resumed_from']}`)")
+            t += " †"
         lines.append(f"| {MODEL_LABELS.get(r['model'], r['model'])} | {r['head']} | {r['experiment_id']} | "
                      f"{_fmt(r['val_mae'])} | {_fmt(r['test_mae'])} | {_fmt(r['test_rmse'])} | {_fmt(r['test_r2'])} | "
-                     f"{_fmt_params(r['total_params'])} | {_fmt_time(r['train_seconds'])} |")
+                     f"{_fmt_params(r['total_params'])} | {t} | {r['train_device'] or 'NOT_RUN'} |")
+    lines += ["", "\\* GPU of the last training segment. Training time and latency are only comparable between runs on "
+              "the same GPU; `head_comparison.csv` lists the training and inference GPU of each run."]
+    if resumed:
+        lines += ["", "† Resumed after a Colab interruption: " + ", ".join(resumed) + ". The time covers only the "
+                  "segment after resuming (earlier epochs ran in a previous session), so it is not comparable."]
     lines += ["", "Difference linear - native (negative = linear head better):", "",
               "| Encoder | Δ Val MAE | Δ Test MAE |", "|---|---:|---:|"]
     for model in ("bert", "roberta", "distilbert"):
@@ -517,7 +530,8 @@ def build_report(cfg: dict[str, Any], include_text_snippets: bool = False) -> Pa
     df.to_csv(out / "metrics.csv", index=False)
     all_runs = df
     df = all_runs[~all_runs["followup"]].reset_index(drop=True)  # pre-registered runs only (E01-E08)
-    eff_cols = ["run_id", "experiment_id", "label", "train_seconds", "train_device", "precision", "peak_gpu_memory_mb",
+    eff_cols = ["run_id", "experiment_id", "label", "train_seconds", "train_resumed_from", "train_device", "precision",
+                "peak_gpu_memory_mb",
                 "total_params", "trainable_params", "model_size_bytes", "latency_b1_e2e_median_ms",
                 "latency_b1_e2e_p95_ms", "latency_b1_model_median_ms", "throughput_samples_per_s", "inference_device"]
     all_runs[eff_cols].to_csv(out / "efficiency.csv", index=False)

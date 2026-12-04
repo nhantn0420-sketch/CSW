@@ -87,7 +87,9 @@ class LinearHeadRegressor(nn.Module):
 
         model_dir = Path(model_dir)
         meta = json.loads((model_dir / LINEAR_HEAD_CONFIG).read_text(encoding="utf-8"))
-        model = cls(AutoModel.from_pretrained(model_dir), dropout=meta["dropout"])
+        # no pooler (as in training): otherwise transformers creates an unused, randomly initialised one
+        model = cls(AutoModel.from_pretrained(model_dir, **_encoder_kwargs(str(model_dir), None)),
+                    dropout=meta["dropout"])
         model.regressor.load_state_dict(load_file(str(model_dir / LINEAR_HEAD_WEIGHTS)), strict=True)
         return model
 

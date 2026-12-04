@@ -1,6 +1,6 @@
 # Results - profile `main`
 
-_Generated 2026-11-29T23:52:25+07:00 by `yelp_regression.report` from saved artifacts only._
+_Generated 2026-12-04T21:46:41+07:00 by `yelp_regression.report` from saved artifacts only._
 
 - Data source: `kaggle`; split seed 42; counts train/val/test = 40,000 / 5,000 / 5,000
 - Manifest fingerprint: `fbe119652b8b1613`; test split fingerprint `600c52e848771e30`
@@ -68,4 +68,36 @@ Run analysed: `E04_roberta_mse_s42_4199ddac` (RoBERTa), chosen by **lowest valid
 - `has_negation` / `has_contrast`: negation words or contrastive connectors (possible mixed sentiment).
 - `middle_rating`: true rating 2-4 (labels are subjective; regression tends toward the mean).
 - Largest errors: `error_top50.csv`; seeded examples per rating: `error_examples_by_rating.csv` (no review text exported; rerun with --include-text-snippets locally).
+
+
+## Follow-up (exploratory): uniform linear regression head
+
+> Uniform linear regression head (first token -> dropout -> Linear(hidden, 1)) for all encoders; designed and run after the core/extension test results were seen - exploratory follow-up, reported separately. It is locked in its own `PROTOCOL_LOCK_linear_head.json`; the main tables above are unchanged.
+
+Head per encoder: **native** = Hugging Face default (BERT: pooler + dropout + Linear; RoBERTa: dense + tanh + dropout + Linear; DistilBERT: dense + ReLU + dropout + Linear). **linear** = first-token hidden state -> Dropout(0.1) -> Linear(hidden, 1), identical for all encoders. MSE loss, seed and all other settings identical.
+
+| Encoder | Head | Exp | Val MAE | Test MAE | Test RMSE | Test R² | Params | Train time | Train GPU* |
+|---|---|---|---:|---:|---:|---:|---:|---:|---|
+| BERT | native | E03 | 0.4176 | 0.3968 | 0.6204 | 0.8240 | 109.5 M | 16.7 min | NVIDIA L4 |
+| BERT | linear | E09 | 0.4185 | 0.4001 | 0.6198 | 0.8243 | 108.9 M | 16.6 min | NVIDIA L4 |
+| RoBERTa | native | E04 | 0.4102 | 0.3953 | 0.6018 | 0.8343 | 124.6 M | 17.4 min | NVIDIA L4 |
+| RoBERTa | linear | E10 | 0.4006 | 0.3872 | 0.5865 | 0.8427 | 124.1 M | 17.5 min | NVIDIA L4 |
+| DistilBERT | native | E05 | 0.4264 | 0.4077 | 0.6263 | 0.8206 | 67.0 M | 9.3 min | NVIDIA L4 |
+| DistilBERT | linear | E11 | 0.4275 | 0.4061 | 0.6248 | 0.8214 | 66.4 M | 11.9 min † | Tesla T4 |
+
+\* GPU of the last training segment. Training time and latency are only comparable between runs on the same GPU; `head_comparison.csv` lists the training and inference GPU of each run.
+
+† Resumed after a Colab interruption: E11 (from `checkpoint-5000`). The time covers only the segment after resuming (earlier epochs ran in a previous session), so it is not comparable.
+
+Difference linear - native (negative = linear head better):
+
+| Encoder | Δ Val MAE | Δ Test MAE |
+|---|---:|---:|
+| BERT | +0.0009 | +0.0033 |
+| RoBERTa | -0.0096 | -0.0081 |
+| DistilBERT | +0.0011 | -0.0016 |
+
+RoBERTa vs DistilBERT with the identical linear head: Δ val MAE (RoBERTa - DistilBERT) = -0.0269; Δ test MAE = -0.0189 (single seed; descriptive only).
+
+Figure: `figures/head_comparison.png`; data: `head_comparison.csv`.
 

@@ -1,10 +1,11 @@
 # Implementation status
 
-Last updated: 2026-11-29. Only items with evidence are marked done. Results that were not run are
+Last updated: 2026-12-04. Only items with evidence are marked done. Results that were not run are
 `NOT_RUN`; no number in this file is estimated or copied from upstream.
 
 **Status: main experiment complete (E01-E08 trained, locked, tested once), results verified
-locally; local Gradio demo verified with the selected model (E04 RoBERTa).** Remaining optional work: extra seeds.
+locally; local Gradio demo verified with the selected model (E04 RoBERTa). Follow-up E09-E11 (uniform
+linear head) complete and verified.** Remaining optional work: extra seeds.
 
 ## Decisions confirmed by the user (2026-11-28)
 
@@ -199,7 +200,7 @@ trained models sorted by validation MAE.
   comparable to the locked results).
 - A random stratified split can place reviews of the same business in train and test.
 - Local Hugging Face downloads are slow/unstable; use the resumable curl recipe in the README.
-- Disk: ~23 GB free locally; `artifacts/main/` (six best models, ~2.4 GB) stays on Drive.
+- Disk: local `artifacts/main/` holds E04 + E09-E11 (~1.7 GB); the other best models stay on Drive.
 
 ## Local demo (M7) - verified 2026-11-29
 
@@ -214,7 +215,7 @@ trained models sorted by validation MAE.
   1.02, a lukewarm review -> 2.69, a mixed "great pizza but slow service" -> 3.02; empty input -> error
   "Input text is empty". Only E04 is listed because only its checkpoint is present locally.
 
-## Follow-up E09-E11: uniform linear head (requested 2026-11-29) - code DONE, main run NOT_RUN
+## Follow-up E09-E11: uniform linear head (requested 2026-11-29) - DONE 2026-12-04
 
 Why: the assignment says "BERT -> Linear regression head" + "RoBERTa vs DistilBERT"; the native RoBERTa and
 DistilBERT heads contain an extra hidden dense layer (checked in transformers 5.22.1:
@@ -239,19 +240,55 @@ Evidence so far:
   tested, benchmarked, reported - exit codes 0. Parameter counts drop by exactly 590,592 per encoder vs the
   native head (BERT 108,892,417 / RoBERTa 124,055,809 / DistilBERT 66,363,649). Smoke metrics are not results.
 - On the real main data: `--verify` passes; `--suite linear_head --stage test` without a lock is refused.
-- Main E09-E11 results: **NOT_RUN** (to be trained on Colab).
+- Main E09-E11 results: DONE (2026-12-04), see below.
 
-Progress 2026-12-04 (partial Colab download, not merged into `results/main` yet): E09 and E10 train
-COMPLETE on Colab (val MAE 0.4185 / 0.4006, reload |diff| 1e-5 / 2.5e-4); **E11 interrupted** (status
-RUNNING since 2026-11-30 14:53 UTC); no lock, no test yet. E01-E08 files in that download are byte-identical
-to the local copy.
+### Main results (Colab, verified locally 2026-12-04)
 
-Fix before resuming on a T4: `torch.cuda.is_bf16_supported()` returns True on a T4 (sm_75) through
-emulation, so `precision: auto` would have picked emulated bf16. `resolve_precision` now uses
-`native_bf16_supported()` (compute capability >= 8.0) -> fp16 on T4, bf16 on A100/L4/RTX 30xx. Tests: 65 passed.
-If E11 is finished on a T4 its remaining epochs run in fp16 (E09/E10 used bf16 on the L4), and the
-follow-up test evaluation/benchmark then runs on the T4: latencies of E09-E11 are comparable with each
-other but not with E03-E08 (L4). Recorded per run in `status.json` / `efficiency.json`.
+Training/testing history:
+- E09 and E10 were trained on an NVIDIA L4 (bf16) on 2026-11-30.
+- E11 was interrupted after epoch 2. On 2026-12-04 it resumed from `checkpoint-5000` and trained epoch 3 on a
+  Tesla T4. That Colab session still used the bundle built *before* the T4 precision fix, so epoch 3 also
+  ran in (emulated) bf16. Precision is therefore bf16 for every epoch of every run.
+- The follow-up lock was written at 2026-12-04 13:33:52 UTC, after E11 finished (13:33:28) and before the
+  first follow-up test (13:35:08). Each run was tested once, on the T4.
+
+Local checks, all passed (`results/main` + `artifacts/main`):
+- 5,000 val and 5,000 test predictions per run; the ids equal the manifest splits and `y_true` equals the ratings.
+- MAE/MSE/R² recomputed from the CSVs match the JSON files (< 1e-6).
+- Lock fingerprints (manifest and test split) match.
+- Reload check |diff| = 1e-5 / 2.5e-4 / 0.0.
+- E01-E08 predictions, metrics, statuses and the core/extension locks are byte-identical to the earlier copy.
+- The locally regenerated report matches the Colab summary (Colab copy kept in `results/main/summary_colab_followup/`).
+
+| Encoder | Native head (Exp) | Val MAE | Test MAE | Linear head (Exp) | Val MAE | Test MAE | R² (linear) |
+|---|---|---:|---:|---|---:|---:|---:|
+| BERT | E03 | 0.4176 | 0.3968 | E09 | 0.4185 | 0.4001 | 0.824 |
+| RoBERTa | E04 | 0.4102 | 0.3953 | E10 | 0.4006 | 0.3872 | 0.843 |
+| DistilBERT | E05 | 0.4264 | 0.4077 | E11 | 0.4275 | 0.4061 | 0.821 |
+
+Findings (single seed; descriptive only):
+- **RoBERTa vs DistilBERT with the identical linear head:** RoBERTa is better by 0.027 val MAE and 0.019 test
+  MAE. This is the same direction and similar size as with the native heads (0.016 / 0.012), so the
+  extension's conclusion does not depend on the head.
+- **Head effect:** linear minus native is +0.001 val MAE for BERT, -0.010 for RoBERTa and +0.001 for DistilBERT.
+  For BERT and DistilBERT the difference is within single-seed noise. For RoBERTa the plain linear head was
+  slightly better.
+- E10 (RoBERTa + linear head) has the lowest validation MAE of all 11 runs. Main-protocol model selection
+  stays with the pre-registered E01-E08 (E04), because the follow-up was designed after the core/extension
+  test results were seen.
+- The out-of-range rate of the raw linear-head predictions is 29 % / 33 % / 18 %. Clipping to [1, 5] lowers
+  test MAE to 0.368 / 0.344 / 0.391; the raw values stay the primary metric.
+
+Efficiency caveats:
+- E11's recorded training time (11.9 min) covers only epoch 3 on the T4 (resumed run). The report marks it with †.
+- E09-E11 latencies were measured on the T4, so they are comparable with each other but not with E03-E08 (L4).
+- `head_comparison.csv` lists the training and inference GPU of each run.
+
+T4 precision fix (in the code since 2026-12-04, too late for the E11 session above):
+- `torch.cuda.is_bf16_supported()` returns True on a T4 (sm_75) through emulation.
+- `resolve_precision("auto")` now uses `native_bf16_supported()` (compute capability >= 8.0). This gives fp16
+  on a T4 and bf16 on A100, L4 and RTX 30xx.
+- Run ids do not depend on precision, so existing runs are unaffected.
 
 ## Next steps (optional)
 

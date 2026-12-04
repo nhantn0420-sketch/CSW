@@ -24,7 +24,7 @@ os.environ.setdefault("YELP_PROJECT_ROOT", str(ROOT))
 if str(ROOT / "src") not in sys.path:  # allow running without `pip install -e .`
     sys.path.insert(0, str(ROOT / "src"))
 
-from yelp_regression.config import load_config  # noqa: E402
+from yelp_regression.config import EXPERIMENTS, FOLLOWUP_SUITES, load_config  # noqa: E402
 from yelp_regression.inference import load_predictor, predict_one  # noqa: E402
 from yelp_regression.runs import list_runs, run_paths  # noqa: E402
 from yelp_regression.utils import read_json  # noqa: E402
@@ -34,7 +34,8 @@ LABELS = {"mean": "Mean baseline", "ridge": "TF-IDF + Ridge", "bert": "BERT", "r
 
 
 def available_models(cfg: dict[str, Any]) -> list[dict[str, Any]]:
-    """Completed runs with an artifact on disk, sorted by validation MAE (best first)."""
+    """Completed runs with an artifact on disk: pre-registered runs (E01-E08) first, then exploratory
+    follow-up runs; each group sorted by validation MAE (best first)."""
     out = []
     for st in list_runs(cfg):
         if st.get("train_status") != "COMPLETE":
@@ -50,9 +51,12 @@ def available_models(cfg: dict[str, Any]) -> list[dict[str, Any]]:
             name += " (Smooth L1)"
         if st.get("head") == "linear":
             name += " + linear head"
+        followup = EXPERIMENTS.get(st.get("experiment_id"), {}).get("suite") in FOLLOWUP_SUITES
+        if followup:
+            name += " [follow-up]"
         out.append({"key": f"{name} | val MAE {val_mae:.3f} | {st['run_id']}", "run_id": st["run_id"],
-                    "val_mae": val_mae, "artifact_dir": rp.artifacts})
-    return sorted(out, key=lambda m: m["val_mae"])
+                    "val_mae": val_mae, "artifact_dir": rp.artifacts, "followup": followup})
+    return sorted(out, key=lambda m: (m["followup"], m["val_mae"]))
 
 
 def build_app(cfg: dict[str, Any], device: str = "auto"):
@@ -89,7 +93,7 @@ def build_app(cfg: dict[str, Any], device: str = "auto"):
                 text = gr.Textbox(label="English review", lines=6,
                                   placeholder="e.g. The pasta was great but the service was painfully slow.")
                 choice = gr.Dropdown(choices=list(by_key), value=models[0]["key"] if models else None,
-                                     label="Model (default: lowest validation MAE)")
+                                     label="Model (default: lowest validation MAE among the pre-registered runs E01-E08)")
                 btn = gr.Button("Predict", variant="primary")
             with gr.Column(scale=2):
                 score = gr.Textbox(label="Predicted score (clipped)")
