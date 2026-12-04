@@ -1,0 +1,15 @@
+item,count
+n_lines_read,6990280
+valid_rows,6990280
+rows_before_dedupe,6990280
+duplicate_groups,16032
+conflicting_groups,1319
+rows_dropped_conflicting_labels,2713
+rows_dropped_exact_duplicates,15313
+rows_after_dedupe,6972254
+text_hash_overlap train_val,0
+sample_id_overlap train_val,0
+text_hash_overlap train_test,0
+sample_id_overlap train_test,0
+text_hash_overlap val_test,0
+sample_id_overlap val_test,0

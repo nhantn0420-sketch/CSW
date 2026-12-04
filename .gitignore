@@ -1,0 +1,44 @@
+# Environments
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Data (Yelp Dataset terms do not allow redistribution of review text)
+data/raw/
+data/processed/
+*.json.gz
+*.zip
+
+# Model weights, checkpoints and run outputs
+artifacts/
+# Run outputs: only aggregate results of the main profile are shared (tables, figures, EDA statistics).
+# Per-review files (predictions, error examples with review ids + true ratings) stay local.
+results/*
+!results/main/
+results/main/*
+!results/main/summary/
+!results/main/eda/
+results/main/summary/error_top50.csv
+results/main/summary/error_examples_by_rating.csv
+*.safetensors
+*.bin
+*.pt
+*.joblib
+
+# Caches
+.cache/
+hf_cache/
+wandb/
+runs/
+
+# Secrets
+.env
+kaggle.json
+*.token

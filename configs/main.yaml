@@ -1,0 +1,68 @@
+# configs/main.yaml - main experiment profile (40k / 5k / 5k).
+# Proposed defaults; adjust only using train/validation evidence and log deviations
+# in docs/IMPLEMENTATION_STATUS.md.
+profile: main
+seed: 42
+
+data:
+  source: kaggle                       # lecturer-mandated Yelp Open Dataset (Kaggle)
+  raw_path: data/raw/yelp_academic_dataset_review.json   # override: --raw-path or YELP_RAW_REVIEW_PATH
+  train_size: 40000
+  val_size: 5000
+  test_size: 5000
+  split_seed: 42
+  subset_of: null
+  max_rows: null                       # debug only: read the first N lines of the raw file
+
+models:
+  bert: google-bert/bert-base-uncased
+  roberta: FacebookAI/roberta-base
+  distilbert: distilbert/distilbert-base-uncased
+
+training:
+  device: auto                         # auto | cuda | cpu
+  max_length: 128
+  train_batch_size: 8
+  eval_batch_size: 16
+  gradient_accumulation_steps: 2
+  epochs: 3
+  max_steps: null
+  learning_rate: 0.00002
+  weight_decay: 0.01
+  warmup_ratio: 0.1
+  scheduler: linear
+  max_grad_norm: 1.0
+  optimizer: adamw_torch
+  precision: auto                      # auto | bf16 | fp16 | fp32
+  early_stopping_patience: 2
+  best_metric: mae
+  greater_is_better: false
+  loss: mse
+  smooth_l1_beta: 1.0
+  save_total_limit: 2
+  dataloader_num_workers: 0
+  logging_steps: 50
+  oom_fallback: true                   # halve batch and double accumulation on CUDA OOM
+  cleanup_checkpoints: true            # delete epoch checkpoints only after best model reload succeeds
+
+baseline:
+  tfidf:
+    ngram_range: [1, 2]
+    max_features: 50000
+    min_df: 2
+    sublinear_tf: true
+  ridge_alpha: 1.0
+  ridge_solver: lsqr
+  tune_alpha: false
+  alpha_grid: [0.1, 1.0, 10.0]
+
+evaluation:
+  clip_min: 1.0
+  clip_max: 5.0
+  predict_batch_size: 64
+
+benchmark:
+  n_warmup: 10
+  n_latency: 100
+  throughput_batch_size: 32
+  n_throughput_batches: 10

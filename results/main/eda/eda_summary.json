@@ -1,0 +1,30 @@
+{
+  "created_at": "2026-11-28T11:14:57+00:00",
+  "profile": "main",
+  "manifest_fingerprint": "fbe119652b8b1613e9573eb6c9c75a11105bd658377cb965faf9d09af1f12418",
+  "counts": {
+    "train": 40000,
+    "val": 5000,
+    "test": 5000
+  },
+  "scope": "statistics computed on train; val/test only for distribution checks",
+  "words_median_train": 74.0,
+  "truncation": {
+    "bert": {
+      "at_128": 0.3594,
+      "at_256": 0.1116,
+      "at_512": 0.016825
+    },
+    "roberta": {
+      "at_128": 0.35995,
+      "at_256": 0.112725,
+      "at_512": 0.01745
+    },
+    "distilbert": {
+      "at_128": 0.3594,
+      "at_256": 0.1116,
+      "at_512": 0.016825
+    }
+  },
+  "configured_max_length": 128
+}

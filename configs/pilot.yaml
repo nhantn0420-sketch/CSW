@@ -1,0 +1,69 @@
+# configs/pilot.yaml - fixed stratified subset of the main splits (8k / 1k / 1k).
+# Purpose: check GPU memory/throughput and validation trends. Do NOT evaluate the test
+# split here before the main protocol is locked; pilot results are never used for tuning
+# on test data.
+profile: pilot
+seed: 42
+
+data:
+  source: kaggle
+  raw_path: data/raw/yelp_academic_dataset_review.json
+  train_size: 8000
+  val_size: 1000
+  test_size: 1000
+  split_seed: 42
+  subset_of: main                      # requires `python -m yelp_regression.data --config configs/main.yaml` first
+  max_rows: null
+
+models:
+  bert: google-bert/bert-base-uncased
+  roberta: FacebookAI/roberta-base
+  distilbert: distilbert/distilbert-base-uncased
+
+training:
+  device: auto
+  max_length: 128
+  train_batch_size: 8
+  eval_batch_size: 16
+  gradient_accumulation_steps: 2
+  epochs: 2
+  max_steps: null
+  learning_rate: 0.00002
+  weight_decay: 0.01
+  warmup_ratio: 0.1
+  scheduler: linear
+  max_grad_norm: 1.0
+  optimizer: adamw_torch
+  precision: auto
+  early_stopping_patience: 2
+  best_metric: mae
+  greater_is_better: false
+  loss: mse
+  smooth_l1_beta: 1.0
+  save_total_limit: 2
+  dataloader_num_workers: 0
+  logging_steps: 50
+  oom_fallback: true
+  cleanup_checkpoints: true
+
+baseline:
+  tfidf:
+    ngram_range: [1, 2]
+    max_features: 50000
+    min_df: 2
+    sublinear_tf: true
+  ridge_alpha: 1.0
+  ridge_solver: lsqr
+  tune_alpha: false
+  alpha_grid: [0.1, 1.0, 10.0]
+
+evaluation:
+  clip_min: 1.0
+  clip_max: 5.0
+  predict_batch_size: 64
+
+benchmark:
+  n_warmup: 10
+  n_latency: 50
+  throughput_batch_size: 32
+  n_throughput_batches: 5
