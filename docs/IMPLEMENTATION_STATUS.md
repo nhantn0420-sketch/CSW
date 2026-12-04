@@ -294,5 +294,5 @@ T4 precision fix (in the code since 2026-12-04, too late for the E11 session abo
 
 1. Extra seeds (43, 44) for mean ± std - new runs; locking/testing them again would be a follow-up
    analysis, labelled as such.
-2. Write the report using `results/main/summary/` (tables, figures) and `results/main/eda/`.
+2. Course report: DONE 2026-12-04 - `docs/BAO_CAO_DU_AN.md` (Vietnamese; numbers taken from `results/main/`).
 3. Other checkpoints can be copied from Drive to `artifacts/main/<run_id>/` to make them selectable in the demo.

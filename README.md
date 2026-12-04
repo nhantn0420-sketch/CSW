@@ -9,6 +9,8 @@ TF-IDF + Ridge. Regression only: no classification, rounding or softmax.
 - Model selection on **validation MAE only**; the test split is evaluated **once** after a protocol lock
 - Metrics: MAE (primary), RMSE, MSE, R² on raw predictions; per-rating MAE; efficiency
 
+**Project report (Vietnamese, results and discussion): [docs/BAO_CAO_DU_AN.md](docs/BAO_CAO_DU_AN.md).**
+
 See [docs/EXPERIMENT_PROTOCOL.md](docs/EXPERIMENT_PROTOCOL.md), [docs/SOURCES.md](docs/SOURCES.md)
 and the current state in [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
 
