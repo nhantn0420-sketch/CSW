@@ -1,6 +1,6 @@
 # Implementation status
 
-Last updated: 2026-12-04. Only items with evidence are marked done. Results that were not run are
+Last updated: 2026-12-06. Only items with evidence are marked done. Results that were not run are
 `NOT_RUN`; no number in this file is estimated or copied from upstream.
 
 **Status: main experiment complete (E01-E08 trained, locked, tested once), results verified
@@ -289,10 +289,15 @@ T4 precision fix (in the code since 2026-12-04, too late for the E11 session abo
 - `resolve_precision("auto")` now uses `native_bf16_supported()` (compute capability >= 8.0). This gives fp16
   on a T4 and bf16 on A100, L4 and RTX 30xx.
 - Run ids do not depend on precision, so existing runs are unaffected.
+- Regression test `test_precision_auto_uses_native_bf16_only` (3 cases: T4, A100/L4, H100) added with the fix, so the
+  offline suite now has 65 tests (counted from the test files on 2026-12-06: data 18, losses 12, metrics 12,
+  modeling 11, linear head 7, inference 5).
 
 ## Next steps (optional)
 
 1. Extra seeds (43, 44) for mean ± std - new runs; locking/testing them again would be a follow-up
    analysis, labelled as such.
 2. Course report: DONE 2026-12-04 - `docs/BAO_CAO_DU_AN.md` (Vietnamese; numbers taken from `results/main/`).
+   Define/Design documents in the lecturer's format: `docs/define/`, `docs/design/` (2026-12-05). English LaTeX
+   report following the same Define → Design → Results structure: `docs/report_latex/` (2026-12-06).
 3. Other checkpoints can be copied from Drive to `artifacts/main/<run_id>/` to make them selectable in the demo.

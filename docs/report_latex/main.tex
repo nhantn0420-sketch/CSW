@@ -1,0 +1,879 @@
+% =====================================================================
+%  Transformer-Based Sentiment Score Regression on Yelp Reviews
+%  Course report - Deep Learning
+%  Compile with XeLaTeX (needed for the Vietnamese author names):
+%     latexmk -xelatex main.tex      (or: xelatex, bibtex, xelatex, xelatex)
+%  On Overleaf: set the compiler to XeLaTeX.
+% =====================================================================
+\documentclass[11pt,a4paper]{article}
+
+% ---------- engine / fonts -------------------------------------------
+\usepackage{iftex}
+\ifXeTeX\else\ifLuaTeX\else
+  \errmessage{Please compile this report with XeLaTeX or LuaLaTeX (Vietnamese names need Unicode fonts).}
+\fi\fi
+\usepackage{fontspec}
+\setmainfont{Latin Modern Roman}
+\setsansfont{Latin Modern Sans}
+\setmonofont{Latin Modern Mono}[Scale=0.95]
+
+% ---------- layout ---------------------------------------------------
+\usepackage[a4paper,margin=2.5cm,headheight=14pt]{geometry}
+\usepackage{setspace}
+\setstretch{1.08}
+\usepackage{microtype}
+\usepackage{parskip}
+\setlength{\parskip}{0.45em}
+\setlength{\emergencystretch}{2.5em}
+
+% ---------- maths, tables, figures -----------------------------------
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{multirow}
+\usepackage{makecell}
+\usepackage{threeparttable}
+\usepackage{graphicx}
+\graphicspath{{figures/}}
+\usepackage{float}
+\usepackage[font=small,labelfont=bf,skip=4pt]{caption}
+\usepackage{subcaption}
+\usepackage{enumitem}
+\setlist{itemsep=2pt,topsep=3pt}
+\usepackage[table]{xcolor}
+\usepackage{listings}
+\lstset{basicstyle=\ttfamily\scriptsize,breaklines=true,columns=fullflexible,
+        frame=single,rulecolor=\color{black!25},xleftmargin=4pt,xrightmargin=4pt}
+\usepackage{xltabular}
+\usepackage{needspace}
+\usepackage{fvextra}
+\newfontfamily\treefont{DejaVu Sans Mono}[Scale=0.85] % has the box-drawing characters of the folder tree
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+
+% ---------- headers, sections ----------------------------------------
+\usepackage{titlesec}
+\titleformat{\part}[display]{\centering\Large\bfseries}{Part \thepart}{0.4em}{\LARGE}
+\titlespacing*{\part}{0pt}{0pt}{1.5em}
+\titleformat{\section}{\large\bfseries}{\thesection}{0.7em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.7em}{}
+\titlespacing*{\section}{0pt}{1.2em}{0.5em}
+\titlespacing*{\subsection}{0pt}{0.9em}{0.35em}
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Sentiment Score Regression on Yelp Reviews}
+\fancyhead[R]{\small Deep Learning -- Course Report}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% ---------- references, links ----------------------------------------
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[hidelinks]{hyperref}
+\usepackage[capitalise,noabbrev]{cleveref}
+
+% ---------- helpers ---------------------------------------------------
+\newcommand{\best}[1]{\textbf{#1}}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\fillin}[1]{\textcolor{red!70!black}{[#1]}}
+\newcommand{\repourl}{\url{https://github.com/nhantn0420-sketch/CSW}}
+
+% =====================================================================
+\begin{document}
+
+% ---------------------------------------------------------------- title page
+\begin{titlepage}
+  \centering
+  \thispagestyle{empty}
+  {\large University of Transport Ho Chi Minh City\par}
+  {\normalsize Institute of Information Technology and Electrical, Electronics Engineering\par}
+  \vspace{2.2cm}
+  {\normalsize Course: \textbf{Deep Learning}\par}
+  \vspace{1.2cm}
+  {\LARGE\bfseries Transformer-Based Sentiment Score Regression\\[0.25em] on Yelp Reviews\par}
+  \vspace{0.6cm}
+  {\large BERT, RoBERTa and DistilBERT with a scalar regression head\par}
+  \vspace{0.3cm}
+  {\normalsize Define\,$\cdot$\,Design\,$\cdot$\,Implementation and Results\par}
+  \vspace{1.5cm}
+  {\normalsize\textbf{Group members}\par}
+  \vspace{0.3cm}
+  \begin{tabular}{rl}
+    \toprule
+    No. & Full name \\
+    \midrule
+    1 & Trần Nghĩa Nhân \\
+    2 & Trần Trung Châu \\
+    3 & Dương Ngọc Khánh Giang \\
+    4 & Hà Thị Trâm Anh \\
+    5 & Nguyễn Thị Kim Phương \\
+    6 & Phạm Ngọc Tâm \\
+    \bottomrule
+  \end{tabular}\par
+  \vspace{1.0cm}
+  {\normalsize Lecturer: \textbf{Dr.\ Nguyễn Thị Khánh Tiên}\par}
+  \vfill
+  {\normalsize Source code: \repourl\par}
+  \vspace{0.3cm}
+  {\normalsize Ho Chi Minh City, December 2026\par}
+\end{titlepage}
+
+% ---------------------------------------------------------------- abstract
+\begin{abstract}
+\noindent
+We study text regression on the Yelp Open Dataset: given the English text of a review, predict
+its star rating as a \emph{continuous} value on the original 1--5 scale. From the full Kaggle
+review file (6{,}990{,}280 reviews) we build a globally de-duplicated pool of 6{,}972{,}254 reviews
+and draw a stratified 40{,}000\,/\,5{,}000\,/\,5{,}000 train/validation/test split.
+We fine-tune three pre-trained Transformer encoders (BERT-base, RoBERTa-base, DistilBERT-base)
+with a scalar regression head and compare them with a mean predictor and a TF-IDF\,+\,Ridge
+baseline. Checkpoints and models are selected on validation MAE only, and the test split is
+evaluated exactly once after a written protocol lock. All Transformers reduce test MAE from
+0.605 (TF-IDF\,+\,Ridge) to 0.394--0.408 stars (about one third lower) and raise $R^2$ from
+0.73 to 0.82--0.84. The model selected by the protocol, RoBERTa with an MSE loss, reaches a test MAE
+of 0.395 and $R^2 = 0.834$. Replacing MSE with Smooth~L1 has no consistent effect.
+In an exploratory follow-up that gives all three encoders the \emph{same} linear head,
+RoBERTa again outperforms DistilBERT (test MAE 0.387 vs.\ 0.406), so the extension's conclusion
+does not depend on the head architecture. Errors concentrate on middle ratings (2--4 stars),
+on reviews with contrastive connectors and on reviews truncated at 128 tokens.
+The report follows the course template: Part~I defines the project, Part~II describes the system
+design, and Part~III reports the implementation and the experimental results.
+\end{abstract}
+
+\newpage
+{\setlength{\parskip}{0pt}\setcounter{tocdepth}{1}\tableofcontents}
+\newpage
+
+\input{parts/define}
+
+\clearpage
+\input{parts/design}
+
+\clearpage
+% =====================================================================
+%  PART III - IMPLEMENTATION AND RESULTS
+% =====================================================================
+\part{Implementation and Results}
+\label{part:results}
+
+% =====================================================================
+\section{Background}
+\label{sec:background}
+
+\paragraph{Transformer encoders.}
+The Transformer~\cite{vaswani2017attention} builds contextual token representations with stacked
+multi-head self-attention and feed-forward layers. BERT~\cite{devlin2019bert} pre-trains a
+12-layer, 768-dimensional encoder (about 110\,M parameters) with masked language modelling and
+next-sentence prediction; a special \code{[CLS]} token is prepended, and its final hidden state
+is commonly used as a sequence representation for fine-tuning.
+RoBERTa~\cite{liu2019roberta} keeps the BERT-base architecture but changes pre-training: more data,
+longer training, dynamic masking, no next-sentence objective and a byte-level BPE vocabulary.
+DistilBERT~\cite{sanh2019distilbert} is a 6-layer student distilled from BERT; it keeps the hidden size
+of 768 and has about 40\,\% fewer parameters.
+
+\paragraph{Regression from text.}
+For regression, the sequence representation is mapped to one real number by a small head and the
+whole network is fine-tuned end to end with a regression loss. The Yelp reviews have long served as
+a sentiment benchmark, usually as 5-way classification~\cite{zhang2015character}; here we keep the
+rating as a real-valued target. Classical baselines use sparse TF-IDF features~\cite{salton1988term}
+with a linear model such as ridge regression~\cite{hoerl1970ridge}.
+
+\paragraph{Loss functions.}
+With prediction $\hat y_i$, target $y_i$ and error $e_i = \hat y_i - y_i$ over a batch of size $B$,
+\begin{align}
+  \mathcal{L}_{\text{MSE}} &= \frac{1}{B}\sum_{i=1}^{B} e_i^2, \label{eq:mse}\\
+  \mathcal{L}_{\text{SmoothL1}} &= \frac{1}{B}\sum_{i=1}^{B}
+     \begin{cases}
+       \dfrac{e_i^2}{2\beta}, & |e_i| < \beta,\\[4pt]
+       |e_i| - \dfrac{\beta}{2}, & \text{otherwise.}
+     \end{cases} \label{eq:sl1}
+\end{align}
+Smooth~L1~\cite{girshick2015fast} is a scaled Huber loss~\cite{huber1964robust}: it is quadratic for small
+errors and linear for large ones, so it down-weights outliers. We use $\beta = 1$ star.
+
+% =====================================================================
+\section{Data}
+\label{sec:data}
+
+\subsection{Source and cleaning}
+We use \code{yelp\_academic\_dataset\_review.json} from the Yelp Open Dataset on
+Kaggle~\cite{yelpdataset} (5{,}341{,}868{,}833 bytes, JSON Lines). The target is
+\code{rating = float(stars)}, already on the 1--5 scale. The file is read in two streaming
+passes and is never loaded into memory in full. The cleaning rules are:
+
+\begin{itemize}
+  \item \textbf{Row validity.} Rows with invalid JSON, a missing \code{review\_id}, empty or
+        non-string text, or a non-integer rating outside 1--5 are dropped. None of the
+        6{,}990{,}280 rows failed these checks.
+  \item \textbf{Minimal text normalisation.} Only NUL characters and broken surrogates are repaired,
+        and outer whitespace is stripped. Case, punctuation, stop words and negations are kept,
+        because the encoders were pre-trained on raw text.
+  \item \textbf{Global de-duplication.} Each text is normalised (Unicode NFKC, case-folding,
+        whitespace collapsing) and hashed with BLAKE2b. Two cases are removed:
+        \begin{itemize}
+          \item exact duplicates (same text, same rating): 15{,}313 reviews;
+          \item conflicting groups (same text, different ratings): all 1{,}319 groups,
+                2{,}713 reviews in total, because the labels contradict each other.
+        \end{itemize}
+\end{itemize}
+
+After cleaning, 6{,}972{,}254 unique reviews remain (\cref{tab:dataquality}).
+
+\begin{table}[H]
+  \centering
+  \caption{Data-quality summary of the full Kaggle review file.}
+  \label{tab:dataquality}
+  \begin{tabular}{lr}
+    \toprule
+    Item & Count \\
+    \midrule
+    Lines read / valid rows & 6{,}990{,}280 / 6{,}990{,}280 \\
+    Duplicate text groups & 16{,}032 \\
+    \quad of which with conflicting ratings (dropped entirely) & 1{,}319 groups (2{,}713 rows) \\
+    Exact duplicates removed & 15{,}313 \\
+    Unique reviews after de-duplication & 6{,}972{,}254 \\
+    ID / text-hash overlap between any two splits & 0 / 0 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Split}
+From the de-duplicated pool we draw a random sample stratified by rating (seed 42) that keeps the
+natural label distribution: 40{,}000 training, 5{,}000 validation and 5{,}000 test reviews
+(50{,}000 of 6.97\,M reviews, a limit set by the GPU budget). The split is stored with a
+manifest containing per-split fingerprints. Every run records the manifest fingerprint
+(\code{fbe11965\ldots}), and all compared runs share it. Sample-ID and text-hash overlap between
+splits is checked on every load and is zero.
+
+\subsection{Exploratory analysis}
+The ratings are strongly skewed towards 5 stars, with the same distribution in all three splits
+(\cref{tab:ratings,fig:ratingdist}).
+
+\begin{table}[H]
+  \centering
+  \caption{Rating distribution. Shares are for the training split; counts are for the test split.}
+  \label{tab:ratings}
+  \begin{tabular}{lrrrrr}
+    \toprule
+    Stars & 1 & 2 & 3 & 4 & 5 \\
+    \midrule
+    Share of train (\%) & 15.3 & 7.8 & 9.9 & 20.8 & 46.2 \\
+    Test reviews (n) & 765 & 389 & 495 & 1{,}040 & 2{,}311 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Reviews have a median length of 74 words (mean 104). Negative reviews are longer than positive
+ones: the median is 95 words for 1-star reviews and 60 words for 5-star reviews
+(\cref{fig:lengthbox}). Measured with the BERT tokenizer, the median review has 95 tokens; 35.9\,\%
+of training reviews exceed 128 tokens, 11.2\,\% exceed 256 and 1.7\,\% exceed 512
+(\cref{fig:tokenlen}; the RoBERTa tokenizer gives 36.0\,\%, 11.3\,\% and 1.7\,\%). We use
+\code{max\_length}\,=\,128 to keep training affordable and analyse the effect of truncation in
+\cref{sec:errors}.
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}[t]{0.49\textwidth}
+    \includegraphics[width=\linewidth]{rating_distribution.png}
+    \caption{Rating distribution by split.}
+    \label{fig:ratingdist}
+  \end{subfigure}\hfill
+  \begin{subfigure}[t]{0.49\textwidth}
+    \includegraphics[width=\linewidth]{length_boxplot_by_rating.png}
+    \caption{Review length (words) by rating, training split.}
+    \label{fig:lengthbox}
+  \end{subfigure}
+  \caption{Label distribution and review length.}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.62\textwidth]{token_length_hist.png}
+  \caption{Tokens per training review for the three tokenizers (values above 600 are shown at 600).
+    The dashed lines mark 128 tokens (the \code{max\_length} used) and 256 tokens.}
+  \label{fig:tokenlen}
+\end{figure}
+
+% =====================================================================
+\section{Methods}
+\label{sec:methods}
+
+\subsection{Baselines}
+\begin{itemize}
+  \item \textbf{E01, Mean.} A \code{DummyRegressor} that always predicts the mean training rating
+        (3.75 stars). It is a lower bound: any useful model must beat it.
+  \item \textbf{E02, TF-IDF + Ridge.} Unigram and bigram TF-IDF features (50{,}000 features,
+        \code{min\_df}\,=\,2, sublinear term frequency, no stop-word removal) followed by ridge
+        regression with $\alpha = 1$ (\code{lsqr} solver), implemented with
+        scikit-learn~\cite{pedregosa2011scikit}.
+\end{itemize}
+
+\subsection{Transformer regressors}
+Each review is tokenised, truncated to 128 tokens and fed to the encoder. The final hidden state
+of the first token (\code{[CLS]} for BERT and DistilBERT, \code{<s>} for RoBERTa) passes through
+a regression head that outputs one real number. Predictions are neither rounded nor clipped when
+the primary metrics are computed. We use two kinds of head (\cref{tab:heads}).
+
+\begin{itemize}
+  \item \textbf{Native head (E03--E08).} This is the default head of Hugging Face
+        Transformers~\cite{wolf2020transformers}. It is created by the class
+        \code{AutoModelForSequenceClassification} with \code{num\_labels=1} and
+        \code{problem\_type="regression"}, and its architecture differs between encoders.
+  \item \textbf{Uniform linear head (E09--E11).} This head is identical for all encoders and
+        follows the assignment's ``BERT $\to$ linear regression head'' literally:
+        \begin{equation}
+          \hat y = \mathbf{w}^{\top}\,\mathrm{Dropout}_{0.1}\!\left(\mathbf{h}_{\text{first}}\right) + b,
+          \qquad \mathbf{w}\in\mathbb{R}^{768},\; b\in\mathbb{R}.
+          \label{eq:linhead}
+        \end{equation}
+        The BERT and RoBERTa poolers are not created. Compared with the native head, each model
+        loses exactly $768\times768+768 = 590{,}592$ parameters (one hidden dense layer).
+\end{itemize}
+
+\begin{table}[H]
+  \centering
+  \caption{Regression heads. $\mathbf{h}_{\text{first}}$ is the last-layer hidden state of the first token.}
+  \label{tab:heads}
+  \begin{tabular}{lll}
+    \toprule
+    Encoder & Native head (E03--E08) & Linear head (E09--E11) \\
+    \midrule
+    BERT & pooler (dense + tanh) $\to$ dropout $\to$ Linear(768,\,1) & \multirow{3}{*}{\makecell[l]{$\mathbf{h}_{\text{first}} \to$ Dropout(0.1)\\ $\to$ Linear(768,\,1)}} \\
+    RoBERTa & dense $\to$ tanh $\to$ dropout $\to$ Linear(768,\,1) & \\
+    DistilBERT & dense $\to$ ReLU $\to$ dropout $\to$ Linear(768,\,1) & \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Training configuration}
+All Transformer runs share the hyper-parameters in \cref{tab:hparams}. No grid search was run: the
+values are standard fine-tuning defaults and were fixed before any test evaluation. The losses are
+\cref{eq:mse,eq:sl1}, computed in float32 on 1-D tensors of shape $[B]$ to rule out silent
+broadcasting.
+
+\begin{table}[H]
+  \centering
+  \caption{Hyper-parameters shared by every Transformer run.}
+  \label{tab:hparams}
+  \begin{tabularx}{\textwidth}{l>{\raggedright\arraybackslash}X}
+    \toprule
+    Setting & Value \\
+    \midrule
+    Pre-trained checkpoints & \code{google-bert/bert-base-uncased}, \code{FacebookAI/roberta-base}, \code{distilbert/distilbert-base-uncased} \\
+    Maximum sequence length & 128 tokens (dynamic padding) \\
+    Batch size & 8 $\times$ gradient accumulation 2 = effective 16 \\
+    Optimiser & AdamW~\cite{loshchilov2019adamw}, learning rate $2\times10^{-5}$, weight decay 0.01 \\
+    Schedule & linear decay with 10\,\% warm-up; gradient-norm clipping at 1.0 \\
+    Epochs & 3 (early-stopping patience 2 on validation MAE) \\
+    Checkpoint selection & lowest validation MAE (evaluated once per epoch) \\
+    Loss & MSE (E03--E05, E09--E11); Smooth~L1, $\beta=1$ (E06--E08) \\
+    Precision & bf16 mixed precision~\cite{kalamkar2019bfloat16} (see \cref{sec:setup}) \\
+    Seed & 42 (split and training) \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Evaluation protocol}
+\label{sec:protocol}
+The protocol was written down before any test evaluation. It has five steps:
+
+\begin{enumerate}
+  \item \textbf{Validation-only selection.} Every decision (best epoch, early stopping and the
+        choice of the reported model) uses validation MAE only.
+  \item \textbf{Reload check.} After training, the selected checkpoint is reloaded from disk and
+        re-scored on the validation split. The result must match the in-training value within
+        0.01 MAE; the largest observed difference was $2.5\times10^{-4}$.
+  \item \textbf{Protocol lock.} An immutable \code{PROTOCOL\_LOCK\_<suite>.json} file records the
+        run IDs, their configuration hashes, the manifest and test-split fingerprints and the
+        primary metric.
+  \item \textbf{Single test evaluation.} Each locked run is evaluated on the test split exactly
+        once. The code refuses to test a run that is not locked and refuses a second test
+        evaluation.
+  \item \textbf{Independent re-check.} A separate script re-computes all metrics from the saved
+        prediction files and checks that every run has 5{,}000 unique test IDs matching the manifest.
+\end{enumerate}
+
+\Cref{tab:locks} shows that the locks precede the first test evaluation of each suite.
+
+\begin{table}[H]
+  \centering
+  \caption{Protocol locks and test timestamps (UTC). Every run of a suite was tested once, after its lock.}
+  \label{tab:locks}
+  \begin{tabular}{llll}
+    \toprule
+    Suite & Runs & Locked at & Tests run \\
+    \midrule
+    core & E01--E05 & 2026-11-28 12:47:24 & 12:47:29 -- 12:47:55 \\
+    extension & E06--E08 & 2026-11-28 12:47:26 & 12:48:11 -- 12:48:25 \\
+    linear\_head (follow-up) & E09--E11 & 2026-12-04 13:33:52 & 13:35:08 -- 13:36:40 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Metrics.}
+The primary metric is the mean absolute error on \emph{raw} predictions,
+$\mathrm{MAE}=\frac1n\sum_i|\hat y_i-y_i|$, in stars. Secondary metrics are RMSE, MSE and the
+coefficient of determination $R^2 = 1-\sum_i(\hat y_i-y_i)^2/\sum_i(y_i-\bar y)^2$. We also report
+the per-rating MAE, the share of predictions within 0.5 and 1.0 star, Spearman's rank correlation
+and, separately, metrics after clipping predictions to $[1,5]$. Clipping was not part of the
+pre-registered primary metric, so clipped values are reported only as a secondary analysis.
+
+% =====================================================================
+\section{Experimental setup}
+\label{sec:setup}
+
+The eleven experiments are listed in \cref{tab:experiments} (\cref{sec:features}); this section
+gives the hardware and software they ran on.
+
+\paragraph{Hardware and software.}
+The baselines ran on a Colab CPU. E03--E10 were trained, and E03--E08 tested, on an NVIDIA L4
+GPU (Google Colab Pro) with bf16 mixed precision. Software on Colab: Python~3.13,
+PyTorch~2.14~\cite{paszke2019pytorch}, Transformers~5.22.1~\cite{wolf2020transformers} and
+scikit-learn~\cite{pedregosa2011scikit}.
+
+E11 was trained over several Colab sessions because of disconnections. Its third epoch resumed
+from the epoch-2 checkpoint and ran on a Tesla T4; the run files record the GPU of this last
+segment only. The T4 has no native bf16 support, so bf16 was emulated there, and the precision
+setting was the same for every epoch of every run. The follow-up runs E09--E11 were tested and
+benchmarked on the T4. Their latency and throughput are comparable with each other but not with
+E03--E08.
+
+The pipeline is a fresh implementation inspired by an MIT-licensed Yelp pipeline~\cite{repoYuhan};
+the Smooth~L1 idea comes from~\cite{repoHuspark}, but no code was copied from that repository
+because it has no license.
+
+% =====================================================================
+\section{Results}
+\label{sec:results}
+
+\subsection{Main results (E01--E08)}
+
+\begin{table}[H]
+  \centering
+  \begin{threeparttable}
+  \caption{Main results on the test split ($n=5{,}000$, raw predictions, seed 42). Model selection uses
+    the validation MAE (first numeric column) only.}
+  \label{tab:main}
+  \small
+  \begin{tabular}{llrrrrr}
+    \toprule
+    ID & Model & Val MAE & \textbf{Test MAE} & Test RMSE & Test MSE & Test $R^2$ \\
+    \midrule
+    E01 & Mean & 1.2611 & 1.2613 & 1.4786 & 2.1862 & 0.000 \\
+    E02 & TF-IDF + Ridge & 0.6114 & 0.6050 & 0.7701 & 0.5931 & 0.729 \\
+    \midrule
+    E03 & BERT (MSE) & 0.4176 & 0.3968 & 0.6204 & 0.3849 & 0.824 \\
+    E04 & RoBERTa (MSE)\tnote{a} & \best{0.4102} & 0.3953 & 0.6018 & 0.3622 & 0.834 \\
+    E05 & DistilBERT (MSE) & 0.4264 & 0.4077 & 0.6263 & 0.3923 & 0.821 \\
+    E06 & BERT (Smooth L1) & 0.4153 & \best{0.3939} & 0.6205 & 0.3850 & 0.824 \\
+    E07 & RoBERTa (Smooth L1) & 0.4130 & 0.3979 & \best{0.5967} & \best{0.3561} & \best{0.837} \\
+    E08 & DistilBERT (Smooth L1) & 0.4231 & 0.4048 & 0.6274 & 0.3937 & 0.820 \\
+    \bottomrule
+  \end{tabular}
+  \begin{tablenotes}\footnotesize
+    \item[a] Selected model: lowest validation MAE among E01--E08. Bold marks the best value per
+    column; the best test value (E06) is descriptive and was not used for selection.
+  \end{tablenotes}
+  \end{threeparttable}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\textwidth]{test_mae_rmse.png}
+  \caption{Test MAE and RMSE of E01--E08. Hatched bars are the Smooth~L1 runs.}
+  \label{fig:testbars}
+\end{figure}
+
+\Cref{tab:supp} adds rank and tolerance metrics. For the selected model, 73.3\,\% of the test
+predictions are within half a star of the true rating and 90.4\,\% are within one star, compared
+with 49.7\,\% and 81.8\,\% for TF-IDF\,+\,Ridge.
+
+\begin{table}[H]
+  \centering
+  \caption{Supplementary test metrics (raw predictions). ``Class-avg MAE'' is the mean of the five per-rating MAEs.}
+  \label{tab:supp}
+  \small
+  \begin{tabular}{llrrrr}
+    \toprule
+    ID & Model & $|e|\le0.5$ (\%) & $|e|\le1$ (\%) & Spearman $\rho$ & Class-avg MAE \\
+    \midrule
+    E01 & Mean & 20.8 & 30.7 & -- & 1.350 \\
+    E02 & TF-IDF + Ridge & 49.7 & 81.8 & 0.788 & 0.640 \\
+    E03 & BERT (MSE) & 71.4 & 91.2 & 0.845 & 0.486 \\
+    E04 & RoBERTa (MSE) & 73.3 & 90.4 & 0.858 & 0.483 \\
+    E05 & DistilBERT (MSE) & 70.2 & 91.3 & 0.839 & 0.508 \\
+    E06 & BERT (Smooth L1) & 71.9 & 91.2 & 0.846 & 0.486 \\
+    E07 & RoBERTa (Smooth L1) & 70.9 & 92.6 & 0.849 & 0.474 \\
+    E08 & DistilBERT (Smooth L1) & 70.6 & 91.2 & 0.840 & 0.505 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{RQ1: Transformers vs.\ classical baselines}
+Every Transformer clearly beats both baselines.
+\begin{itemize}
+  \item Test MAE falls from 0.605 (TF-IDF\,+\,Ridge) to 0.394--0.408, which is 33--35\,\% lower.
+  \item $R^2$ rises from 0.73 to 0.82--0.84.
+  \item The mean predictor's MAE of 1.261 shows that the task is far from trivial.
+\end{itemize}
+The gain comes mainly from the extreme ratings. On 1-star reviews, the Transformers' MAE is
+0.31--0.46, against 0.90 for Ridge (\cref{sec:errors}).
+
+\subsection{RQ2: BERT vs.\ RoBERTa vs.\ DistilBERT}
+\begin{itemize}
+  \item \textbf{BERT and RoBERTa} are practically tied on test MAE (0.397 vs.\ 0.395 with MSE).
+        RoBERTa has the lowest validation MAE (0.410) and the lowest RMSE among the MSE runs, and is
+        therefore the selected model.
+  \item \textbf{DistilBERT} is about 0.011 MAE worse than BERT. On the same L4 GPU it needs
+        61\,\% of BERT's parameters, about 56\,\% of its training time and about 54\,\% of its
+        batch-1 latency (\cref{tab:efficiency,fig:efficiency}).
+\end{itemize}
+The ordering RoBERTa\,$\gtrsim$\,BERT\,$>$\,DistilBERT matches the original papers, but the
+BERT--RoBERTa gap here is smaller than the variation one would expect between training seeds
+(\cref{sec:discussion}).
+
+\begin{table}[H]
+  \centering
+  \begin{threeparttable}
+  \caption{Efficiency. Latency is the batch-1, end-to-end median (tokenisation + forward pass + host copy)
+    over 100 validation texts after warm-up; throughput is end-to-end at batch 32.}
+  \label{tab:efficiency}
+  \small
+  \begin{tabular}{llrrrrrl}
+    \toprule
+    ID & Model & Params & Size & Train time & Peak mem. & Latency & Device\tnote{a} \\
+       &       &        & (MB) & (min) & (GB) & (ms) & \\
+    \midrule
+    E01 & Mean & 1 & $<$0.01 & 0.0 & -- & 0.02 & CPU \\
+    E02 & TF-IDF + Ridge & 50{,}001 & 2.4 & 0.19 & -- & 0.89 & CPU \\
+    E03 & BERT (MSE) & 109.5\,M & 438.7 & 16.7 & 2.3 & 11.4 & L4 \\
+    E04 & RoBERTa (MSE) & 124.6\,M & 502.2 & 17.4 & 2.6 & 11.5 & L4 \\
+    E05 & DistilBERT (MSE) & 67.0\,M & 268.5 & 9.3 & 1.4 & 6.1 & L4 \\
+    E06 & BERT (Smooth L1) & 109.5\,M & 438.7 & 16.4 & 2.3 & 11.1 & L4 \\
+    E07 & RoBERTa (Smooth L1) & 124.6\,M & 502.2 & 17.5 & 2.6 & 11.6 & L4 \\
+    E08 & DistilBERT (Smooth L1) & 67.0\,M & 268.5 & 9.4 & 1.4 & 6.1 & L4 \\
+    \midrule
+    E09 & BERT + linear & 108.9\,M & 436.3 & 16.6 & 2.3 & 15.7 & L4 / T4 \\
+    E10 & RoBERTa + linear & 124.1\,M & 499.8 & 17.5 & 2.6 & 15.8 & L4 / T4 \\
+    E11 & DistilBERT + linear & 66.4\,M & 266.2 & 11.9\tnote{b} & 1.5 & 8.1 & T4 / T4 \\
+    \bottomrule
+  \end{tabular}
+  \begin{tablenotes}\footnotesize
+    \item[a] For E09--E11: training GPU / inference GPU. End-to-end throughput is about
+      1{,}240--1{,}980 reviews/s on the L4 (E03--E08), but only 113--231 reviews/s on the T4 (E09--E11),
+      where bf16 is emulated. Latencies and throughputs are therefore comparable only within the same device.
+    \item[b] Epoch 3 only, after resuming from the epoch-2 checkpoint on the T4; not comparable with the other runs.
+  \end{tablenotes}
+  \end{threeparttable}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.95\textwidth]{efficiency_tradeoff_l4.pdf}
+  \caption{Accuracy--cost trade-off for E03--E08, all trained and benchmarked on the same NVIDIA L4.
+    DistilBERT (E05, E08) halves latency and training time for about 0.01 extra MAE.}
+  \label{fig:efficiency}
+\end{figure}
+
+\subsection{RQ3: MSE vs.\ Smooth L1}
+\Cref{tab:loss} shows that Smooth~L1 has no consistent effect. The changes are below 0.004 MAE
+and point in opposite directions for RoBERTa and for the other two encoders. The clearest effect is
+on calibration at the edges of the scale: Smooth~L1 cut RoBERTa's share of out-of-range validation
+predictions from 36.5\,\% to 8.2\,\% (\cref{sec:oor}). It also changed the selected epoch of RoBERTa
+from 3 to 1, the only Transformer run whose best epoch was not the last
+(\cref{fig:curves}).
+
+\begin{table}[H]
+  \centering
+  \caption{Effect of replacing MSE by Smooth~L1 (Smooth~L1 minus MSE; negative = Smooth~L1 better).}
+  \label{tab:loss}
+  \begin{tabular}{lrr}
+    \toprule
+    Encoder & $\Delta$ Val MAE & $\Delta$ Test MAE \\
+    \midrule
+    BERT (E06 $-$ E03) & $-0.0023$ & $-0.0029$ \\
+    RoBERTa (E07 $-$ E04) & $+0.0028$ & $+0.0026$ \\
+    DistilBERT (E08 $-$ E05) & $-0.0033$ & $-0.0029$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{training_curves.png}
+  \caption{Training curves of E03--E08. Left and middle: training (light) and validation (dark) loss per
+    epoch, with MSE and Smooth~L1 in separate panels because their scales differ. Right: validation MAE;
+    rings mark the selected checkpoints.}
+  \label{fig:curves}
+\end{figure}
+
+% =====================================================================
+\section{Follow-up: a uniform linear head (E09--E11)}
+\label{sec:followup}
+
+\paragraph{Motivation.}
+The native heads of E03--E08 are not identical: the RoBERTa and DistilBERT heads contain an extra
+hidden dense layer, while the BERT head uses the pre-trained pooler. The RoBERTa--DistilBERT comparison
+of the extension is therefore partly confounded by the head. E09--E11 give all three encoders the same
+linear head (\cref{eq:linhead}) and keep everything else identical to E03--E05: data, hyper-parameters,
+MSE loss, seed and the selection rule.
+
+\paragraph{Status.}
+This suite was designed \emph{after} the E01--E08 test results had been seen. It is therefore an
+exploratory follow-up, not an independent confirmation. It has its own lock
+(\code{"followup": true}, listing the earlier locks), it does not change the main tables, and the
+model selected by the main protocol remains E04.
+
+\begin{table}[H]
+  \centering
+  \caption{Native vs.\ uniform linear head (MSE, seed 42). Bold = best per column.}
+  \label{tab:heads-results}
+  \small
+  \begin{tabular}{lllrrrrr}
+    \toprule
+    Encoder & Head & ID & Val MAE & \textbf{Test MAE} & Test RMSE & Test $R^2$ & Params \\
+    \midrule
+    BERT & native & E03 & 0.4176 & 0.3968 & 0.6204 & 0.824 & 109.5\,M \\
+    BERT & linear & E09 & 0.4185 & 0.4001 & 0.6198 & 0.824 & 108.9\,M \\
+    \midrule
+    RoBERTa & native & E04 & 0.4102 & 0.3953 & 0.6018 & 0.834 & 124.6\,M \\
+    RoBERTa & linear & E10 & \best{0.4006} & \best{0.3872} & \best{0.5865} & \best{0.843} & 124.1\,M \\
+    \midrule
+    DistilBERT & native & E05 & 0.4264 & 0.4077 & 0.6263 & 0.821 & 67.0\,M \\
+    DistilBERT & linear & E11 & 0.4275 & 0.4061 & 0.6248 & 0.821 & 66.4\,M \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\textwidth]{head_comparison.png}
+  \caption{Validation (left) and test (right) MAE with the native head (solid) and the uniform linear head (dotted).}
+  \label{fig:heads}
+\end{figure}
+
+\paragraph{Findings.}
+\begin{itemize}
+  \item \textbf{RoBERTa vs.\ DistilBERT with the same head.} With the identical linear head, RoBERTa
+        is better by 0.027 validation MAE and 0.019 test MAE. With the native heads the gap has the
+        same sign and a similar size (0.016 and 0.012). The extension's conclusion therefore does not
+        depend on the head.
+  \item \textbf{Effect of the head.} Switching from the native to the linear head changes validation
+        MAE by $+0.001$ (BERT), $-0.010$ (RoBERTa) and $+0.001$ (DistilBERT); the test changes are
+        $+0.003$, $-0.008$ and $-0.002$. For BERT and DistilBERT this is within single-seed noise.
+        For RoBERTa the simpler head was slightly better.
+  \item \textbf{Best run overall.} E10 (RoBERTa + linear head) has the lowest validation and test MAE of all
+        eleven runs. Because the follow-up was designed after seeing test results, this does not
+        replace the protocol's selection of E04.
+\end{itemize}
+
+% =====================================================================
+\section{Error analysis}
+\label{sec:errors}
+
+\subsection{Error by true rating}
+\Cref{tab:byrating,fig:byrating} break the test MAE down by true rating.
+
+\begin{table}[H]
+  \centering
+  \caption{Test MAE by true rating (raw predictions). The last column is the unweighted mean of the five classes.}
+  \label{tab:byrating}
+  \small
+  \begin{tabular}{llrrrrrr}
+    \toprule
+    ID & Model & 1\,$\star$ & 2\,$\star$ & 3\,$\star$ & 4\,$\star$ & 5\,$\star$ & Class avg \\
+    \midrule
+    E02 & TF-IDF + Ridge & 0.899 & 0.687 & \best{0.571} & 0.492 & 0.552 & 0.640 \\
+    E03 & BERT (MSE) & 0.392 & 0.564 & 0.658 & 0.588 & 0.228 & 0.486 \\
+    E04 & RoBERTa (MSE) & \best{0.308} & 0.582 & 0.677 & 0.612 & 0.235 & 0.483 \\
+    E05 & DistilBERT (MSE) & 0.448 & 0.599 & 0.696 & 0.568 & 0.228 & 0.508 \\
+    E06 & BERT (Smooth L1) & 0.384 & 0.579 & 0.651 & 0.592 & 0.222 & 0.486 \\
+    E07 & RoBERTa (Smooth L1) & 0.455 & \best{0.559} & 0.619 & \best{0.463} & 0.275 & \best{0.474} \\
+    E08 & DistilBERT (Smooth L1) & 0.439 & 0.603 & 0.687 & 0.571 & 0.225 & 0.505 \\
+    E09 & BERT + linear & 0.374 & 0.577 & 0.686 & 0.593 & 0.231 & 0.492 \\
+    E10 & RoBERTa + linear & 0.347 & 0.568 & 0.658 & 0.599 & \best{0.217} & 0.478 \\
+    E11 & DistilBERT + linear & 0.444 & 0.579 & 0.671 & 0.564 & 0.236 & 0.499 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\textwidth]{mae_by_rating.png}
+  \caption{Test MAE by true rating for E01--E08.}
+  \label{fig:byrating}
+\end{figure}
+
+\begin{itemize}
+  \item \textbf{Extreme ratings are easy, middle ratings are hard.} The Transformers are accurate on
+        1-star and 5-star reviews but struggle with 2--4 stars. Middle ratings are inherently
+        subjective, and a regression model trained with a squared loss is pulled towards the
+        conditional mean.
+  \item \textbf{Ridge regresses towards the training mean} of about 3.75 stars. It is worst on
+        1-star reviews (0.899) and is even the best model on 3-star reviews, where predicting close
+        to the mean pays off.
+  \item \textbf{Class-averaged vs.\ overall MAE.} The class-averaged MAE (0.47--0.51) is higher than
+        the overall MAE (0.39--0.41) because 46\,\% of the test reviews are 5-star reviews, the
+        easiest class.
+  \item \textbf{Systematic over-prediction.} For E04, the mean signed residual is positive for
+        ratings 1--4 ($+0.31$, $+0.10$, $+0.18$, $+0.39$) and close to zero for 5 stars
+        ($-0.01$). The overall mean residual is $+0.15$.
+\end{itemize}
+
+\subsection{Text properties associated with errors}
+We flag test reviews with simple length and regular-expression rules and compare the MAE of the
+selected model (E04) with and without each flag (\cref{tab:flags}). These are associations that
+suggest possible explanations; they are not causal effects.
+
+\begin{table}[H]
+  \centering
+  \caption{Test MAE of E04 for reviews with and without each heuristic flag.}
+  \label{tab:flags}
+  \small
+  \begin{tabular}{lrrrr}
+    \toprule
+    Flag & n (with) & MAE (with) & n (without) & MAE (without) \\
+    \midrule
+    True rating is 2--4 stars & 1{,}924 & 0.623 & 3{,}076 & 0.253 \\
+    Contrastive connector (\emph{but}, \emph{however}, \ldots) & 2{,}585 & 0.448 & 2{,}415 & 0.339 \\
+    Truncated at 128 tokens & 1{,}808 & 0.436 & 3{,}192 & 0.373 \\
+    Negation word & 3{,}249 & 0.409 & 1{,}751 & 0.371 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Mixed-sentiment reviews (praise for one aspect, criticism of another) and long reviews whose ending
+is cut off are the hardest groups. Truncation affects 36\,\% of the test reviews, and the model never
+sees the end of these texts, which is often where the overall verdict is stated.
+
+\subsection{Out-of-range predictions and clipping}
+\label{sec:oor}
+The regression head is unbounded. A large share of raw predictions fall outside $[1,5]$
+(\cref{fig:clipping}): on the test split, 8.5--37.0\,\% for the Transformer runs and 15.5\,\% for
+Ridge. On the validation split, the native-head MSE runs (E03--E05) have 20.9--36.5\,\%, and all
+MSE runs including E09--E11 have 19.8--36.5\,\%. Almost all of these predictions are slightly above
+5 for 5-star reviews: for E04, 35.6\,\% of test predictions exceed 5 and only 1.4\,\% fall below 1,
+with predictions ranging from 0.96 to 5.25.
+
+Clipping to $[1,5]$ can only reduce the absolute error of such predictions and lowers test MAE
+substantially, for example from 0.395 to 0.339 for E04 and from 0.387 to 0.344 for E10. Because
+clipping was not part of the pre-registered primary metric, the main tables keep the raw values.
+In a deployed system, clipping (or a bounded output such as $1 + 4\,\sigma(z)$) would be a sensible
+post-processing step.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{clipping_out_of_range.pdf}
+  \caption{Left: test MAE of the raw predictions (filled) and after clipping to $[1,5]$ (hollow).
+    Right: share of raw test predictions outside $[1,5]$. Smooth~L1 on RoBERTa (E07) produces far fewer
+    out-of-range predictions and therefore gains little from clipping.}
+  \label{fig:clipping}
+\end{figure}
+
+% =====================================================================
+\section{Discussion and limitations}
+\label{sec:discussion}
+
+\begin{itemize}
+  \item \textbf{One training seed.} Every number comes from seed 42 on one split, without
+        confidence intervals. Differences below about 0.005 MAE (BERT vs.\ RoBERTa, MSE vs.\ Smooth~L1,
+        native vs.\ linear head for BERT and DistilBERT) are not conclusive. Repeating the runs with
+        seeds 43 and 44 would give a mean $\pm$ standard deviation.
+  \item \textbf{Validation--test gap.} Test MAE is 0.013--0.021 lower than validation MAE for every
+        Transformer (0.006 for Ridge, about 0 for the mean predictor). This is not evidence of
+        leakage: overlap is zero and the test split was evaluated once per run. Because all models
+        are scored on the \emph{same} 5{,}000 validation and 5{,}000 test reviews, a test sample that
+        happens to be slightly easier lowers every model's error together. A gap of the same sign for
+        all models is therefore expected and tells us about the split, not the models.
+  \item \textbf{Truncation at 128 tokens.} 36\,\% of the reviews are truncated, and they have a higher
+        error. A \code{max\_length} of 256 would truncate only about 11\,\%. Keeping the head and the tail of
+        long reviews~\cite{sun2019finetune} is another option. Both would require new runs that are not
+        comparable with the locked results.
+  \item \textbf{Mild over-fitting.} After epoch 1 the training loss falls well below the validation loss,
+        while validation MAE improves only slightly. For E04, validation MAE goes from 0.432 to 0.412
+        and then 0.410 over the three epochs. Validation-MAE checkpoint selection guards against
+        over-fitting; the best epoch was the last one for 8 of the 9 Transformer runs (E07: epoch 1).
+  \item \textbf{Quantised outputs.} The regression output is produced in bf16, which has an 8-bit
+        mantissa. Each Transformer run therefore emits only about 290--310 distinct values over 5{,}000
+        reviews, with a step of $1/64$ to $1/32$ star between 2 and 8 (for example 3.125 or 5.1875). The
+        effect on MAE is small but non-zero, and it creates ties in the rank correlation. Computing the
+        head in float32 would remove it.
+  \item \textbf{Mixed hardware in the follow-up.} The last epoch of E11 ran on a T4 with emulated bf16, and
+        E09--E11 were benchmarked on the T4. Their accuracy is comparable with the other runs, but their
+        timing figures are not (\cref{tab:efficiency}). The pipeline has since been changed to fall back to
+        fp16 on GPUs without native bf16.
+  \item \textbf{Split design.} The split is random and stratified by rating. Reviews of the same business
+        can therefore appear in both training and test data. A business-grouped split would measure
+        generalisation to unseen businesses and should be treated as a separate experiment.
+  \item \textbf{Data scale and labels.} Only 50{,}000 of the 6.97\,M reviews are used. Star ratings are a
+        subjective proxy for sentiment, not a direct measurement of emotion, which limits the achievable
+        error on middle ratings.
+  \item \textbf{Exploratory follow-up.} E09--E11 were designed after the main test results were known.
+        Their conclusions should be confirmed on fresh data or with additional seeds.
+\end{itemize}
+
+% =====================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+
+Fine-tuning a pre-trained Transformer encoder with a scalar regression head predicts Yelp star ratings
+well: test MAE is 0.39--0.41 stars and $R^2$ is 0.82--0.84. This is about one third lower in MAE than a
+TF-IDF\,+\,Ridge baseline. The model chosen by the pre-registered protocol, RoBERTa with an MSE loss
+(E04), reaches a test MAE of 0.395 and $R^2 = 0.834$. BERT performs on par with RoBERTa.
+DistilBERT is about 0.01--0.02 MAE worse but roughly twice as fast and 40\,\% smaller, which makes it
+the better choice under tight latency or memory budgets. Smooth~L1 does not improve on MSE in a
+consistent way, although it greatly reduces out-of-range predictions for RoBERTa. With an identical
+linear head, RoBERTa still outperforms DistilBERT (test MAE 0.387 vs.\ 0.406), so the extension's
+conclusion holds regardless of the head.
+
+The most promising next steps are:
+\begin{itemize}
+  \item more training seeds, to quantify run-to-run variance;
+  \item longer inputs (256 tokens or head + tail), to address truncation;
+  \item a bounded output or float32 regression head;
+  \item a business-grouped split, to measure generalisation to unseen businesses.
+\end{itemize}
+
+% =====================================================================
+\appendix
+\section{Reproducibility}
+\label{app:repro}
+
+Source code, configuration files, the protocol and the verification log are in the project repository
+(\repourl). Because of the Yelp Dataset Terms of Use, the repository does not contain review text,
+per-review predictions or model weights. The main commands are:
+
+\noindent\begin{minipage}{\linewidth}
+\begin{lstlisting}
+python -m yelp_regression.data --config configs/main.yaml   # 40k/5k/5k split + manifest
+python -m yelp_regression.eda  --config configs/main.yaml
+python -m yelp_regression.run_experiments --config configs/main.yaml --suite core --stage train
+python -m yelp_regression.run_experiments --config configs/main.yaml --suite extension --stage train
+python -m yelp_regression.run_experiments --config configs/main.yaml --suite core --stage lock
+python -m yelp_regression.run_experiments --config configs/main.yaml --suite core --stage test
+python -m yelp_regression.run_experiments --config configs/main.yaml --suite linear_head --stage train
+python -m yelp_regression.run_experiments --config configs/main.yaml --suite linear_head --stage lock
+python -m yelp_regression.run_experiments --config configs/main.yaml --suite linear_head --stage test
+python -m yelp_regression.report --config configs/main.yaml
+\end{lstlisting}
+\end{minipage}
+
+Each run ID encodes the experiment, model, loss, seed and a hash of all training settings and the data
+manifest (for example \code{E04\_roberta\_mse\_s42\_4199ddac}). A changed configuration therefore never
+overwrites an earlier run, and interrupted runs continue with \code{--resume}. The offline test suite
+(65 tests, listed in \cref{tab:tests}) checks the metrics, losses, data de-duplication, label dtype, the
+save--reload round trip, the refusal to test before locking or to test twice, and the
+linear head.
+
+\section{Verification of the reported numbers}
+\label{app:verify}
+For this report, every metric in \cref{tab:main,tab:supp,tab:heads-results,tab:byrating} was recomputed
+from the saved \code{val\_predictions.csv} and \code{test\_predictions.csv} files of all eleven runs. The
+largest difference from the stored \code{test\_metrics.json} values is $3.6\times10^{-8}$. All eleven runs
+share the same 5{,}000 test IDs, and the validation and test IDs do not overlap.
+
+% =====================================================================
+\bibliographystyle{unsrtnat}
+\bibliography{references}
+
+\end{document}

@@ -1,6 +1,17 @@
 # Báo cáo dự án: Hồi quy điểm cảm xúc (1–5 sao) trên Yelp Reviews bằng Transformer
 
-**Môn học:** Deep Learning · **Nhóm:** _(điền tên thành viên)_ · **Mã nguồn:** https://github.com/nhantn0420-sketch/CSW
+**Môn học:** Deep Learning · **Giảng viên:** TS. Nguyễn Thị Khánh Tiên · **Mã nguồn:** https://github.com/nhantn0420-sketch/CSW
+
+**Nhóm thực hiện:**
+
+| STT | Họ và tên |
+|---:|---|
+| 1 | Trần Nghĩa Nhân |
+| 2 | Trần Trung Châu |
+| 3 | Dương Ngọc Khánh Giang |
+| 4 | Hà Thị Trâm Anh |
+| 5 | Nguyễn Thị Kim Phương |
+| 6 | Phạm Ngọc Tâm |
 
 > Tất cả số liệu dưới đây được đọc từ kết quả thực nghiệm đã lưu trong
 > [`results/main/`](../results/main/). Không có số nào được ước lượng hay chép từ nguồn khác.
@@ -100,7 +111,7 @@ Có hai loại head:
 | Số epoch | 3 (early stopping patience 2) |
 | Chọn checkpoint | Epoch có **MAE trên validation thấp nhất** |
 | Loss | MSE (E03–E05, E09–E11); Smooth L1 với β = 1 (E06–E08) |
-| Precision | bf16 trên GPU NVIDIA L4 (Google Colab Pro) |
+| Precision | bf16 trên GPU NVIDIA L4 (Google Colab Pro); riêng epoch 3 của E11 chạy trên Tesla T4 với bf16 giả lập |
 | Seed | 42 |
 
 ### 3.4 Quy trình đánh giá (chống rò rỉ tập test)
@@ -233,7 +244,7 @@ Review có cảm xúc lẫn lộn (khen một ý, chê một ý) và review dài
 ### 6.3 Dự đoán vượt khoảng [1, 5]
 
 Mô hình hồi quy không bị giới hạn đầu ra:
-- 21–37 % dự đoán trên validation của các run MSE nằm ngoài [1, 5], chủ yếu là các review 5★ được dự đoán hơi lớn hơn 5.
+- 20,9–36,5 % dự đoán trên validation của các run MSE E03–E05 (19,8–36,5 % nếu tính cả E09–E11) nằm ngoài [1, 5], chủ yếu là các review 5★ được dự đoán hơi lớn hơn 5.
 - Cắt dự đoán về [1, 5] làm giảm MAE; ví dụ trên tập test, RoBERTa E04 giảm từ 0,395 xuống 0,339.
 - Thao tác cắt không nằm trong metric chính đã định trước, nên số liệu sau khi cắt chỉ được báo cáo riêng.
 
@@ -259,5 +270,6 @@ Mô hình hồi quy không bị giới hạn đầu ra:
 
 - Hướng dẫn cài đặt, chuẩn bị dữ liệu, train, đánh giá và tạo báo cáo nằm trong [README.md](../README.md). Huấn luyện chạy trên Colab qua [`notebooks/colab_runner.ipynb`](../notebooks/colab_runner.ipynb) và [`notebooks/colab_followup_linear_head.ipynb`](../notebooks/colab_followup_linear_head.ipynb).
 - Demo Gradio chạy trên máy: `python demo/app.py --profile main`. Người dùng nhập một review tiếng Anh và nhận về điểm 1–5. Demo cần có thư mục `artifacts/main/<run_id>/best_model`.
+- Định nghĩa và thiết kế hệ thống (theo mẫu Define & Design): [define/](define/README.md), [design/](design/README.md).
 - Quy trình chi tiết: [EXPERIMENT_PROTOCOL.md](EXPERIMENT_PROTOCOL.md). Nhật ký thực hiện và các lỗi đã sửa: [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md). Nguồn tham khảo: [SOURCES.md](SOURCES.md).
 - Theo điều khoản của Yelp Dataset, repo không chứa dữ liệu review, dự đoán cho từng review hay trọng số model; chỉ chứa code, tài liệu và kết quả tổng hợp.

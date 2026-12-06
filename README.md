@@ -9,7 +9,11 @@ TF-IDF + Ridge. Regression only: no classification, rounding or softmax.
 - Model selection on **validation MAE only**; the test split is evaluated **once** after a protocol lock
 - Metrics: MAE (primary), RMSE, MSE, R² on raw predictions; per-rating MAE; efficiency
 
-**Project report (Vietnamese, results and discussion): [docs/BAO_CAO_DU_AN.md](docs/BAO_CAO_DU_AN.md).**
+**Project documentation (Vietnamese): [docs/README.md](docs/README.md)** - Define & Design
+([docs/define/](docs/define/README.md), [docs/design/](docs/design/README.md)) and the results report
+[docs/BAO_CAO_DU_AN.md](docs/BAO_CAO_DU_AN.md).
+**English course report (LaTeX source): [docs/report_latex/](docs/report_latex/)** - Define, Design, Implementation and
+Results. Build the PDF with XeLaTeX (`latexmk` in that folder, or Overleaf with the XeLaTeX compiler); the PDF is not committed.
 
 See [docs/EXPERIMENT_PROTOCOL.md](docs/EXPERIMENT_PROTOCOL.md), [docs/SOURCES.md](docs/SOURCES.md)
 and the current state in [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).

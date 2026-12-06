@@ -1,0 +1,365 @@
+% =====================================================================
+%  PART I - DEFINE
+% =====================================================================
+\part{Define}
+\label{part:define}
+
+% ---------------------------------------------------------------------
+\section{Project name}
+\label{sec:name}
+
+\begin{table}[H]
+  \centering
+  \caption{Project identification.}
+  \label{tab:name}
+  \begin{tabularx}{\textwidth}{l>{\raggedright\arraybackslash}X}
+    \toprule
+    English title & Transformer-Based Sentiment Score Regression on Yelp Reviews \\
+    Vietnamese title & Hồi quy điểm cảm xúc (1--5 sao) trên Yelp Reviews bằng Transformer \\
+    Python package & \code{yelp-regression} (import name \code{yelp\_regression}) \\
+    Repository & \repourl \\
+    Problem type & Text regression \\
+    Course & Deep Learning \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+The title states the three defining choices of the project:
+\textbf{Transformer-based} (the models are pre-trained Transformer encoders: BERT, RoBERTa and
+DistilBERT); \textbf{sentiment score regression} (the output is a \emph{continuous} score, not a class
+label); and \textbf{Yelp reviews} (the data are Yelp reviews from Kaggle, as required by the lecturer).
+
+% ---------------------------------------------------------------------
+\section{Problem}
+\label{sec:problem}
+
+\subsection{Assignment}
+The assignment specifies the following:
+\begin{itemize}
+  \item \textbf{Task:} text regression (readability or sentiment score), i.e.\ predict a numerical score.
+  \item \textbf{Dataset:} Yelp reviews with scores, from the Kaggle Yelp Open Dataset~\cite{yelpdataset}.
+  \item \textbf{Model:} a Transformer encoder (BERT~\cite{devlin2019bert}) followed by a linear regression head.
+  \item \textbf{Task type:} regression.
+  \item \textbf{Extension:} a comparison of RoBERTa~\cite{liu2019roberta} and DistilBERT~\cite{sanh2019distilbert}.
+\end{itemize}
+
+\subsection{Problem statement}
+Online reviews pair free text with a numeric rating, which makes them a natural test bed for
+\emph{text regression}: mapping a document to a real-valued score. Given the English text $x$ of a
+Yelp review, the goal is to predict the star rating $y\in\{1,2,3,4,5\}$ given by its author as a
+\emph{continuous} value $\hat y = f(x)\in\mathbb{R}$ (for example 4.37), using the text only. Formally,
+we learn $f$ so that the mean absolute error $\mathbb{E}\,|f(x)-y|$ on unseen reviews is as small as
+possible.
+
+\subsection{Why regression rather than 5-class classification}
+\begin{itemize}
+  \item Star ratings are \emph{ordered} and have meaningful \emph{distances}: predicting 4 for a 5-star
+        review is a smaller error than predicting 1. Squared or absolute error penalises mistakes by
+        their distance, whereas cross-entropy treats all wrong classes alike.
+  \item A continuous output carries more information: 3.5 says that a review lies between 3 and 4 stars,
+        and such scores can be averaged, thresholded or ranked downstream.
+  \item The assignment explicitly asks for a regression task with a linear regression head.
+\end{itemize}
+
+\subsection{What makes the problem hard}
+\begin{table}[H]
+  \centering
+  \caption{Main difficulties of the task (figures from the training split and the full review file).}
+  \label{tab:challenges}
+  \small
+  \begin{tabularx}{\textwidth}{l>{\raggedright\arraybackslash}X}
+    \toprule
+    Challenge & Example or figure \\
+    \midrule
+    Skewed labels & 46\,\% of the reviews have 5 stars and only 7.8\,\% have 2 stars \\
+    Subjective labels & The same ``okay'' experience may be rated 3 stars by one author and 4 by another \\
+    Mixed sentiment & ``Great pizza but the service was painfully slow.'' (an invented example) \\
+    Long reviews & 36\,\% of the reviews exceed 128 tokens and must be truncated \\
+    Data size & The raw file is about 5\,GB with about 7 million reviews, more than a personal laptop handles comfortably in memory \\
+    Duplicates and conflicting labels & 15{,}313 exact duplicates; 1{,}319 groups with the same text but different ratings \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Research questions}
+\begin{description}[leftmargin=2.6em,labelwidth=2.2em,font=\normalfont\bfseries]
+  \item[RQ1] Do fine-tuned Transformers reduce the error of a classical TF-IDF\,+\,Ridge baseline?
+  \item[RQ2] How do BERT, RoBERTa and DistilBERT differ in error and in computational cost? (The
+             assignment's extension.)
+  \item[RQ3] Does a robust loss (Smooth~L1) improve on the mean squared error (MSE)?
+\end{description}
+
+\paragraph{Contributions.}
+(i) A leakage-safe data pipeline that scans the full 5.3\,GB review file, removes exact and
+conflicting duplicates and checks that no review (by ID or by normalised text hash) appears in
+two splits. (ii) A pre-registered evaluation protocol: validation-only model selection and a
+single, logged test evaluation per run after a protocol lock. (iii) Eight main experiments
+(E01--E08) plus an exploratory follow-up (E09--E11) that isolates the effect of the regression head.
+(iv) An error analysis by rating, by text property and by out-of-range predictions.
+
+% ---------------------------------------------------------------------
+\section{Target users}
+\label{sec:users}
+
+\begin{table}[H]
+  \centering
+  \caption{Target users, their needs and how the project serves them.}
+  \label{tab:users}
+  \small
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X}
+    \toprule
+    User group & Need & Provided by \\
+    \midrule
+    Lecturer and graders & Check that the work follows the assignment and that results are honest and reproducible & This report; a locked evaluation protocol; results tied to data fingerprints; 65 automated tests \\
+    Team members and other students & Understand, re-run and extend the experiments & README, command-line tools with \code{--help}, Colab notebooks, YAML configuration \\
+    Data analysts, food-and-beverage businesses, review platforms (potential users) & Score the sentiment of feedback that has \emph{no} star rating (comments, e-mails, surveys); find reviews whose rating does not match the text & A model that outputs a continuous 1--5 score; Python API \code{load\_predictor} / \code{predict\_one}; CLI \code{yelp\_regression.inference} \\
+    Demo users & Type a review and see the predicted score immediately & Local Gradio demo (\code{demo/app.py}) \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\paragraph{Scope of use.}
+The project is an \emph{academic prototype}, not a production service: there is no login and no
+public API, and the demo listens on \code{127.0.0.1} only. The model applies to \emph{English} reviews
+written in a style similar to Yelp reviews (restaurants and services). Predicted scores are meant for
+reference and aggregate analysis and should not be the only basis for judging a business.
+
+% ---------------------------------------------------------------------
+\section{Input and output}
+\label{sec:io}
+
+\begin{table}[H]
+  \centering
+  \caption{Input and output of the system in its three modes of use.}
+  \label{tab:io}
+  \small
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}X}
+    \toprule
+    \multicolumn{2}{l}{\textbf{Inference}} \\
+    \midrule
+    Input & One or more non-empty English review texts \\
+    Raw score & The real number returned by the model, \emph{neither rounded nor clipped} (it may be $<1$ or $>5$), e.g.\ \code{3.046875} \\
+    Display score & The raw score clipped to $[1,5]$, e.g.\ \code{3.05 / 5} \\
+    Stars (demo only) & The clipped score rounded to whole stars, for display only \\
+    Rules & Primary metrics use the raw score; clipped values are reported separately. Empty input is rejected (\code{Input text is empty}). Texts longer than 128 tokens are truncated at the end. \\
+    \midrule
+    \multicolumn{2}{l}{\textbf{Training}} \\
+    \midrule
+    Input & Kaggle file \code{yelp\_academic\_dataset\_review.json} (JSON Lines, about 5\,GB); only the fields \code{text} and \code{stars} are used \\
+    Label & \code{rating = float(stars)} on the original 1--5 scale, neither shifted nor normalised \\
+    Processed data & \code{data/processed/main/\{train,val,test\}.parquet} with columns \code{sample\_id}, \code{text}, \code{rating}, \code{text\_hash}, \code{source\_split}, \code{business\_id}, \code{date}, plus \code{manifest.json} (counts, per-split fingerprints, cleaning statistics) \\
+    Output & Best model in \code{artifacts/main/<run\_id>/best\_model/} (safetensors weights, tokenizer, config, \code{regression\_meta.json}) \\
+    \midrule
+    \multicolumn{2}{l}{\textbf{Evaluation}} \\
+    \midrule
+    Predictions & \code{\{val,test\}\_predictions.csv}: one row per review with \code{sample\_id}, \code{y\_true}, \code{y\_pred\_raw}, \code{y\_pred\_clipped}, \code{residual} \\
+    Metrics & \code{\{val,test\}\_metrics.json}: MAE, RMSE, MSE, $R^2$ (raw and clipped), out-of-range share, Spearman, share within 0.5 and 1 star, MAE per rating \\
+    Summary & \code{results/main/summary/}: comparison tables, charts and error analysis \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+The exact formats of the exchanged files are given in \cref{sec:interfaces}.
+
+% ---------------------------------------------------------------------
+\section{Core features}
+\label{sec:features}
+
+\begin{table}[H]
+  \centering
+  \caption{Core features and the modules that implement them (\cref{sec:modules}).}
+  \label{tab:features}
+  \small
+  \begin{tabularx}{\textwidth}{l>{\raggedright\arraybackslash}p{2.7cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{2.85cm}}
+    \toprule
+    \# & Feature & Description & Module(s) \\
+    \midrule
+    F1 & Data preparation & Two streaming passes over the $\approx$5\,GB Kaggle file; row validation; text normalisation and hashing for de-duplication; removal of conflicting-label groups; stratified 40k/5k/5k split; manifest with fingerprints & \code{data} \\
+    F2 & EDA & Rating distribution; length in characters, words and tokens; truncation rates at 128/256/512 tokens; data-quality report & \code{eda} \\
+    F3 & Baselines & E01 mean predictor; E02 TF-IDF (1--2-grams) + Ridge & \code{baseline} \\
+    F4 & Transformer fine-tuning & 3 encoders $\times$ 2 losses (MSE, Smooth~L1) $\times$ 2 heads (native, uniform linear); checkpoint selection on validation MAE; automatic batch reduction on out-of-memory; resume from checkpoint (\code{--resume}) & \code{train}, \code{modeling}, \code{losses} \\
+    F5 & Run management & Run IDs derived from a configuration hash, so old runs are never overwritten; \code{status.json}; detection of configuration conflicts & \code{runs}, \code{config} \\
+    F6 & Locked evaluation & Lock the list of runs before testing; test each run \emph{exactly once}; recompute metrics from the CSV files & \code{run\_experiments}, \code{evaluate}, \code{metrics} \\
+    F7 & Benchmarking & Batch-1 latency (model only and end-to-end), throughput, parameter count, training time, peak GPU memory & \code{benchmark} \\
+    F8 & Automatic reporting & Tables and charts built from the stored results; error analysis; head comparison & \code{report}, \code{plotting} \\
+    F9 & Inference & Python API and CLI that score new reviews with a saved model & \code{inference} \\
+    F10 & Demo & Gradio interface: enter a review, choose a model, see the raw and clipped score & \code{demo/app.py} \\
+    F11 & Colab execution & Code packed into a zip bundle; notebooks only call the CLI; results stored on Google Drive & \code{scripts/}, \code{notebooks/} \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\paragraph{Experiment matrix.}
+\Cref{tab:experiments} lists the eleven experiments. E01--E08 were pre-registered; E09--E11 form an
+exploratory follow-up designed after the main test results were known (\cref{sec:followup}).
+
+\begin{table}[H]
+  \centering
+  \caption{Experiments. All runs use seed 42 and the same split.}
+  \label{tab:experiments}
+  \small
+  \begin{tabular}{llllll}
+    \toprule
+    ID & Model & Head & Loss & Suite & Status \\
+    \midrule
+    E01 & Mean (DummyRegressor) & -- & -- & core & pre-registered \\
+    E02 & TF-IDF + Ridge & -- & squared error + L2 & core & pre-registered \\
+    E03 & BERT-base & native & MSE & core & pre-registered \\
+    E04 & RoBERTa-base & native & MSE & core & pre-registered \\
+    E05 & DistilBERT-base & native & MSE & core & pre-registered \\
+    E06 & BERT-base & native & Smooth L1 & extension & pre-registered \\
+    E07 & RoBERTa-base & native & Smooth L1 & extension & pre-registered \\
+    E08 & DistilBERT-base & native & Smooth L1 & extension & pre-registered \\
+    E09 & BERT-base & linear & MSE & linear\_head & exploratory \\
+    E10 & RoBERTa-base & linear & MSE & linear\_head & exploratory \\
+    E11 & DistilBERT-base & linear & MSE & linear\_head & exploratory \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Out of scope.}
+Five-class classification, softmax outputs and rounding before computing metrics; training from
+scratch (only pre-trained models are fine-tuned); non-English reviews; production deployment or a
+public API.
+
+% ---------------------------------------------------------------------
+\section{Technology constraints}
+\label{sec:constraints}
+
+\subsection{Data}
+\begin{table}[H]
+  \centering
+  \caption{Data constraints and their consequences for the design.}
+  \label{tab:dataconstraints}
+  \small
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.2cm}>{\raggedright\arraybackslash}X}
+    \toprule
+    Constraint & Consequence \\
+    \midrule
+    The lecturer requires the Yelp Open Dataset on Kaggle & \code{data.source = kaggle}; the \code{yelp\_review\_full} copy on Hugging Face is not used \\
+    The dataset has no official test split & Validation and test splits are drawn by stratified sampling, after global de-duplication \\
+    The Yelp terms forbid redistributing review content & \code{data/} is never committed; no review text appears in reports; the public repository holds only code and aggregate results \\
+    The raw file has about 5\,GB and 7 million lines & Two streaming passes; the first keeps only (line number, rating, 64-bit hash) \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Hardware}
+\begin{table}[H]
+  \centering
+  \caption{Computing environments.}
+  \label{tab:hardware}
+  \small
+  \begin{tabularx}{\textwidth}{l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X}
+    \toprule
+    Environment & Configuration & Used for \\
+    \midrule
+    Personal laptop & NVIDIA RTX 3050 (6\,GB), 15.7\,GB RAM, about 23--38\,GB free disk space & Development, tests, smoke runs, result checks, demo \\
+    Google Colab Pro & NVIDIA L4 (bf16); Tesla T4 when no L4 or A100 was available & Main training and evaluation \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+These limits lead to the following choices: 40{,}000\,/\,5{,}000\,/\,5{,}000 reviews instead of all
+7 million; \code{max\_length}\,=\,128; batch size 8 with gradient accumulation 2; automatic batch
+reduction on out-of-memory errors; checkpoints on Google Drive with \code{--resume}, because Colab
+sessions can be interrupted; and automatic precision: bf16 only on GPUs with hardware support
+(compute capability $\ge 8$), fp16 on the T4 and fp32 on the CPU.
+
+\subsection{Software}
+\begin{table}[H]
+  \centering
+  \caption{Tested software versions (full list in \code{requirements-lock.txt}).}
+  \label{tab:software}
+  \small
+  \begin{tabular}{lp{8.6cm}}
+    \toprule
+    Component & Version \\
+    \midrule
+    Python & 3.12 (laptop), 3.13 (Colab) \\
+    PyTorch & 2.8.0 + CUDA 12.9 (laptop), 2.14 (Colab) \\
+    transformers / datasets / accelerate & 5.22.1 / 5.2.0 / 1.16.0 (transformers $\ge$ 4.46 still supported) \\
+    numpy / pandas / pyarrow / scikit-learn & 2.5.4 / 2.3.3 / 26.0.1 / 1.7.2 \\
+    gradio & 6.32.0 (demo only) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Pre-trained models come from the Hugging Face Hub (\code{google-bert/bert-base-uncased},
+\code{FacebookAI/roberta-base}, \code{distilbert/distilbert-base-uncased}); the exact revision is
+written to each run's \code{status.json}. The code runs on Windows (laptop) and Linux (Colab); all
+paths are relative or set through environment variables.
+
+\subsection{Process and security}
+\begin{itemize}
+  \item \textbf{No fabricated results:} anything that was not run is marked \code{NOT\_RUN}.
+  \item \textbf{No tuning on the test split;} the test split is evaluated only after the protocol is locked.
+  \item \textbf{No secrets in code:} the Kaggle token is kept only in Colab Secrets; \code{kaggle.json} and
+        \code{.env} are git-ignored; commits use a GitHub no-reply e-mail address.
+\end{itemize}
+
+% ---------------------------------------------------------------------
+\section{Evaluation criteria}
+\label{sec:criteria}
+
+\subsection{Accuracy metrics}
+All metrics are computed on the original 1--5 scale with \emph{raw} predictions (neither rounded nor
+clipped).
+
+\begin{table}[H]
+  \centering
+  \caption{Accuracy metrics.}
+  \label{tab:metrics}
+  \small
+  \begin{tabularx}{\textwidth}{l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{3.4cm}}
+    \toprule
+    Metric & Definition and meaning & Role \\
+    \midrule
+    MAE & $\frac1n\sum_i|\hat y_i-y_i|$: average error in stars & \textbf{Primary}; used for selection \\
+    RMSE & $\sqrt{\frac1n\sum_i(\hat y_i-y_i)^2}$: penalises large errors & Secondary \\
+    MSE & $\frac1n\sum_i(\hat y_i-y_i)^2$; also the training loss & Secondary \\
+    $R^2$ & $1-\mathrm{SSE}/\mathrm{SST}$: share of variance explained ($\approx0$ for the mean predictor) & Secondary \\
+    MAE per rating & MAE for each of 1--5 stars and their unweighted mean & Skewed labels \\
+    Spearman $\rho$; share within 0.5 and 1 star & Rank agreement; accuracy that is easy to read & Supplementary \\
+    Clipped metrics; out-of-range share & Reported \emph{separately}, never mixed with raw values & Supplementary \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Efficiency metrics}
+Training time, batch-1 latency (median and 95th percentile, model only and end-to-end), throughput,
+parameter count, model size and peak GPU memory. Only figures measured on the \emph{same device} are
+compared.
+
+\subsection{Evaluation rules}
+\begin{enumerate}
+  \item Checkpoints and models are selected on \textbf{validation MAE only}.
+  \item The protocol is locked (\code{PROTOCOL\_LOCK\_<suite>.json}) before the test split is touched.
+  \item Each run is tested \textbf{exactly once}; the code refuses a second test and refuses to test an unlocked run.
+  \item Metrics are recomputed from the prediction CSV files and compared with the JSON files; row counts
+        and IDs must match the manifest.
+  \item With a single seed (42), small differences are described but not claimed to be statistically significant.
+\end{enumerate}
+The protocol is described in full in \cref{sec:protocol}.
+
+\subsection{Completion criteria}
+\begin{table}[H]
+  \centering
+  \caption{Completion criteria and outcome. The evidence is in \cref{part:results}.}
+  \label{tab:completion}
+  \small
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{3.6cm}}
+    \toprule
+    Criterion & Threshold & Outcome \\
+    \midrule
+    Follows the assignment: BERT $\to$ regression head, RoBERTa vs.\ DistilBERT & All present & Met: E03--E05, E09--E11 \\
+    Transformers beat the classical baseline & Test MAE below TF-IDF + Ridge (0.605) & Met: 0.387--0.408 \\
+    Better than guessing & $R^2>0$ and MAE below the mean predictor (1.261) & Met: $R^2$ 0.82--0.84 \\
+    Protocol followed & A lock file before the first test; each run tested once & Met: 3 lock files, 11/11 runs \\
+    Reloaded model matches training & $|\Delta\,\text{val MAE}|\le0.01$ & Met: $\le 2.5\times10^{-4}$ \\
+    Software quality & Offline automated tests pass & 65 tests in the suite (\cref{app:repro}) \\
+    Reproducibility & README, configuration, library versions, data fingerprints, run IDs & Met \\
+    Demo & Enter a review, receive a score & Met: Gradio demo \\
+    \bottomrule
+  \end{tabularx}
+\end{table}

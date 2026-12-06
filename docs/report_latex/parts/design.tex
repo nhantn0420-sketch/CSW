@@ -1,0 +1,625 @@
+% =====================================================================
+%  PART II - DESIGN
+% =====================================================================
+\part{Design}
+\label{part:design}
+
+% ---------------------------------------------------------------------
+\section{System architecture}
+\label{sec:architecture}
+
+\subsection{Overview}
+The system is a \emph{batch (offline) machine-learning pipeline} organised in four layers
+(\cref{fig:architecture}). All logic lives in the Python package \code{yelp\_regression}; the Colab
+notebooks and the demo only call this package and contain no logic of their own.
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      font=\scriptsize,
+      box/.style={draw=black!70, rounded corners=2pt, fill=white, align=center,
+                  minimum height=0.95cm, text width=#1, inner sep=2pt},
+      box/.default=2.5cm,
+      ext/.style={box=#1, fill=blue!6},
+      ext/.default=2.7cm,
+      band/.style={draw=black!20, fill=black!4, rounded corners=3pt},
+      lbl/.style={align=left, text width=1.9cm, font=\scriptsize\bfseries},
+      arr/.style={-{Stealth[length=4pt]}, black!75, semithick},
+    ]
+    % bands
+    \foreach \y/\name in {-1.8/{Layer 1\\Data}, -3.6/{Layer 2\\Training\\(Colab GPU)}, -5.4/{Layer 3\\Evaluation \& reporting}, -7.2/{Layer 4\\Use}} {
+      \fill[black!4, rounded corners=3pt] (0,\y-0.8) rectangle (13.8,\y+0.8);
+      \draw[black!20, rounded corners=3pt] (0,\y-0.8) rectangle (13.8,\y+0.8);
+      \node[lbl, anchor=west] at (0.15,\y) {\name};
+    }
+    \node[lbl, anchor=west] at (0.15,0) {External\\sources};
+    % external
+    \node[ext] (kaggle) at (4.6,0) {Kaggle: Yelp review\\JSONL ($\approx$5\,GB)};
+    \node[ext=3.2cm] (hf) at (9.6,0) {Hugging Face Hub:\\BERT / RoBERTa / DistilBERT};
+    % layer 1
+    \node[box] (data) at (4.6,-1.8) {\code{data}\\clean, de-duplicate, split};
+    \node[box] (eda) at (7.6,-1.8) {\code{eda}\\data statistics};
+    % layer 2
+    \node[box] (base) at (4.6,-3.6) {\code{baseline}\\Mean, TF-IDF + Ridge};
+    \node[box=3.2cm] (train) at (9.6,-3.6) {\code{train} + \code{modeling} + \code{losses}\\fine-tune Transformers};
+    % layer 3
+    \node[box=2.2cm] (runexp) at (3.4,-5.4) {\code{run\_experiments}\\train, lock, test};
+    \node[box=2.2cm] (eval) at (6.1,-5.4) {\code{evaluate} +\\\code{metrics}};
+    \node[box=2.2cm] (bench) at (8.7,-5.4) {\code{benchmark}\\latency, throughput};
+    \node[box=2.2cm] (rep) at (11.3,-5.4) {\code{report} +\\\code{plotting}};
+    % layer 4
+    \node[box=2.7cm] (demo) at (8.2,-7.2) {\code{demo/app.py}\\Gradio on 127.0.0.1};
+    \node[box=2.6cm] (inf) at (11.5,-7.2) {\code{inference}\\CLI + Python API};
+    % config
+    \node[draw=black!70, dashed, rounded corners=2pt, fill=yellow!8, align=center, text width=1.8cm,
+          minimum height=4.4cm, inner sep=2pt] (cfg) at (14.95,-3.6)
+          {\code{configs/}\\\code{*.yaml} +\\\code{config}\\[3pt]\code{runs}:\\status,\\run ID,\\lock files};
+    % arrows
+    \draw[arr] (kaggle) -- (data);
+    \draw[arr] (data) -- (eda);
+    \draw[arr] (data) -- (base);
+    \draw[arr] (data.east) -- ++(0.35,0) |- ([yshift=2pt]train.west);
+    \draw[arr] (hf) -- (train);
+    \draw[arr] (runexp) -- (base);
+    \draw[arr] (runexp.north east) -- ([yshift=-4pt]train.west);
+    \draw[arr] (runexp) -- (eval);
+    \draw[arr] (runexp.north) to[out=20, in=160] (bench.north);
+    \draw[arr] (eval.south) to[out=-20, in=-160] (rep.south);
+    \draw[arr] (bench) -- (rep);
+    \draw[arr] (train.east) -- (13.45,-3.6) |- (inf.east);
+    \draw[arr] (inf) -- (demo);
+    \foreach \y in {-1.8,-3.6,-5.4} \draw[black!55, dashed, -{Stealth[length=4pt]}] (cfg.west |- 0,\y) -- (13.8,\y);
+  \end{tikzpicture}
+  \caption{Four-layer system architecture. Solid arrows show data or control flow; dashed arrows show that
+    the configuration and run-management modules are used by layers 1--3. Saved models (artifacts) flow
+    from layer 2 to the inference layer.}
+  \label{fig:architecture}
+\end{figure}
+
+\subsection{Model architecture}
+Each review is tokenised, truncated to 128 tokens and fed to a pre-trained encoder with hidden size
+768 (12 layers for BERT-base and RoBERTa-base, 6 for DistilBERT). The last-layer hidden state of the
+first token (\code{[CLS]} for BERT and DistilBERT, \code{<s>} for RoBERTa) goes through one of two
+regression heads and yields an unbounded raw score (\cref{fig:model}). The whole network, encoder and
+head, is fine-tuned; no layer is frozen.
+
+\begin{figure}[H]
+  \centering
+  \resizebox{\textwidth}{!}{%
+  \begin{tikzpicture}[
+      font=\scriptsize,
+      box/.style={draw=black!70, rounded corners=2pt, fill=white, align=center,
+                  minimum height=1.0cm, text width=#1, inner sep=2pt},
+      arr/.style={-{Stealth[length=4pt]}, black!75, semithick},
+    ]
+    \node[box=1.5cm] (tok) at (0,0) {Review text\\$\downarrow$\\Tokenizer\\(truncate at\\128 tokens)};
+    \node[box=2.6cm, fill=blue!6, minimum height=1.6cm] (enc) at (2.4,0)
+         {Pre-trained encoder\\BERT, RoBERTa: 12 layers\\DistilBERT: 6 layers\\hidden size 768};
+    \node[box=1.5cm] (h) at (4.75,0) {First-token\\state\\$\mathbf{h}_{\text{first}}\in\mathbb{R}^{768}$};
+    \node[box=5.8cm, fill=orange!8] (nat) at (9.0,0.95)
+         {\textbf{Native head} (E03--E08)\\BERT: pooler, dropout, Linear\\RoBERTa: dense, tanh, dropout, Linear\\DistilBERT: dense, ReLU, dropout, Linear};
+    \node[box=5.8cm, fill=green!8] (lin) at (9.0,-0.8)
+         {\textbf{Uniform linear head} (E09--E11)\\Dropout(0.1) $\to$ Linear(768, 1)};
+    \node[box=1.3cm] (y) at (12.95,0) {Raw score\\$\hat y\in\mathbb{R}$};
+    \node[box=1.4cm] (loss) at (14.9,0) {MSE or\\Smooth L1};
+    \draw[arr] (tok) -- (enc);
+    \draw[arr] (enc) -- (h);
+    \draw[arr] (h.east) -- ++(0.25,0) |- (nat.west);
+    \draw[arr] (h.east) -- ++(0.25,0) |- (lin.west);
+    \draw[arr] (nat.east) -- ++(0.25,0) |- (y.west);
+    \draw[arr] (lin.east) -- ++(0.25,0) |- (y.west);
+    \draw[arr] (y) -- node[above, align=center, font=\tiny]{vs.\\rating} (loss);
+  \end{tikzpicture}}
+
+  \caption{Model architecture. The model outputs a tensor of shape $[B,1]$ that is squeezed to $[B]$; the loss
+    checks the shapes, so a $[B,1]$ vs.\ $[B]$ mismatch can never broadcast silently to $[B,B]$. The linear
+    head has exactly 590{,}592 fewer parameters than the native head (one $768\times768$ dense layer).}
+  \label{fig:model}
+\end{figure}
+
+\subsection{Deployment on two environments}
+\begin{table}[H]
+  \centering
+  \caption{How the components are deployed on the laptop and on Colab.}
+  \label{tab:deployment}
+  \small
+  \begin{tabularx}{\textwidth}{l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X}
+    \toprule
+    Component & Laptop (Windows, RTX 3050) & Google Colab Pro (L4 / T4) \\
+    \midrule
+    Code & Repository folder, installed with \code{pip install -e .} & \code{dist/yelp\_regression\_code.zip}, unpacked from Drive \\
+    Data & \code{data/processed/main} (copied from Drive) & Downloaded with the Kaggle API and processed on Colab \\
+    Training & Smoke tests only & E01--E11 \\
+    Storage & \code{results/}, \code{artifacts/} & \code{MyDrive/CSW/...}, set through \code{YELP\_*\_DIR} variables \\
+    Checks, report, demo & Yes & Report only \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Design principles}
+\begin{enumerate}
+  \item \textbf{Configuration is the single source of truth.} Every hyper-parameter is in YAML, and the run
+        ID is a hash of the configuration, so a changed configuration creates a new run instead of
+        overwriting an old one.
+  \item \textbf{Immutable data.} Every split has a fingerprint; a run created on a different manifest is
+        excluded from the comparison tables.
+  \item \textbf{Training and validation are separated from testing.} Only \code{evaluate} reads the test
+        split, and only after the lock.
+  \item \textbf{Every step writes verifiable files.} Status, metrics, predictions and the runtime
+        environment are stored; the report only reads these files.
+\end{enumerate}
+
+% ---------------------------------------------------------------------
+\section{Modules}
+\label{sec:modules}
+
+\Needspace{14\baselineskip}
+The package \code{src/yelp\_regression/} contains 16 modules, grouped by layer in \cref{tab:modules}.
+
+{\small
+\begin{xltabular}{\textwidth}{>{\raggedright\arraybackslash}p{2.75cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{4.2cm}}
+  \caption{The 16 modules of \code{yelp\_regression} and the demo script.}\label{tab:modules}\\
+  \toprule
+  Module & Responsibility & Main components \\
+  \midrule
+  \endfirsthead
+  \multicolumn{3}{l}{\footnotesize\itshape \Cref{tab:modules}, continued}\\
+  \toprule
+  Module & Responsibility & Main components \\
+  \midrule
+  \endhead
+  \bottomrule
+  \endlastfoot
+  \multicolumn{3}{l}{\textit{Foundation}} \\
+  \code{config} & Read YAML, merge with defaults and validate; read paths from environment variables; define the experiment matrix E01--E11; build run IDs & \code{load\_config}, \code{resolve\_paths}, \code{EXPERIMENTS}, \code{SUITES}, \code{make\_run\_id} \\
+  \code{utils} & UTF-8 logging, atomic JSON writing (no NaN), hashing, seeding, recording the runtime environment & \code{write\_json}, \code{stable\_hash}, \code{set\_seed}, \code{environment\_info} \\
+  \code{runs} & Per-run folders, \code{status.json}, conflict detection, protocol lock files & \code{run\_paths}, \code{init\_run}, \code{update\_status}, \code{lock\_path}, \code{RunConflictError}, \code{ProtocolError} \\
+  \midrule
+  \multicolumn{3}{l}{\textit{Data}} \\
+  \code{data} & Two-pass reading of the Kaggle file; row validation; de-duplication (NFKC, lower case, collapsed whitespace, BLAKE2b hash); removal of conflicting groups; stratified split; manifest; synthetic data for smoke tests & \code{scan\_kaggle}, \code{dedupe\_pool}, \code{stratified\_split}, \code{prepare\_data}, \code{load\_split}, \code{verify\_processed} \\
+  \code{eda} & Statistics on the training split: rating distribution, lengths, token counts and truncation rates & \code{run\_eda} \\
+  \midrule
+  \multicolumn{3}{l}{\textit{Models and training}} \\
+  \code{baseline} & E01 \code{DummyRegressor(mean)}, E02 \code{TfidfVectorizer} + \code{Ridge}, fitted on the training split only & \code{build\_baseline}, \code{train\_baseline} \\
+  \code{modeling} & Build model and tokenizer; uniform linear head; save and load models; choose device and precision & \code{build\_model}, \code{LinearHeadRegressor}, \code{load\_saved\_model}, \code{tokenize\_frame}, \code{resolve\_precision} \\
+  \code{losses} & Batch-mean MSE and Smooth~L1 with shape checks & \code{mse\_loss}, \code{smooth\_l1\_loss}, \code{get\_loss\_fn} \\
+  \code{train} & \code{RegressionTrainer} (a Hugging Face \code{Trainer} with a custom loss); checkpoint selection on validation MAE; batch reduction on out-of-memory; \code{--resume}; reload check of the best model; training history and efficiency figures & \code{make\_regression\_\allowbreak trainer\_class}, \code{train\_transformer}, \code{load\_best\_checkpoint} \\
+  \midrule
+  \multicolumn{3}{l}{\textit{Evaluation, orchestration and reporting}} \\
+  \code{metrics} & MAE, RMSE, MSE, $R^2$, Spearman, MAE per rating, clipped metrics; errors on NaN, Inf or wrong shapes & \code{regression\_metrics}, \code{full\_report} \\
+  \code{evaluate} & Score a saved model on the validation or test split; check prediction files; recompute metrics from CSV & \code{evaluate\_run}, \code{verify\_predictions}, \code{recompute\_check} \\
+  \code{benchmark} & Batch-1 latency and throughput with warm-up and CUDA synchronisation & \code{benchmark\_run} \\
+  \code{run\_experiments} & Orchestrate a whole suite in stages \code{train} $\to$ \code{lock} $\to$ \code{test}, plus \code{status} & \code{stage\_train}, \code{stage\_lock}, \code{stage\_test} \\
+  \code{report} & Turn the stored results into tables, charts, error analysis and the follow-up section & \code{collect}, \code{build\_report}, \code{followup\_head\_section} \\
+  \code{plotting} & Common chart style and a fixed colour per model & \code{MODEL\_COLORS}, \code{apply\_style}, \code{save} \\
+  \midrule
+  \multicolumn{3}{l}{\textit{Use}} \\
+  \code{inference} & Load a Transformer or baseline from its artifact folder; batched prediction (sorted by length); CLI & \code{TransformerPredictor}, \code{BaselinePredictor}, \code{load\_predictor}, \code{predict\_one} \\
+  \code{demo/app.py} (outside the package) & Gradio interface; lists only models present on disk; defaults to the main run with the lowest validation MAE & \code{available\_models}, \code{build\_app} \\
+\end{xltabular}
+}
+
+\paragraph{Main dependencies.}
+\code{run\_experiments} drives \code{baseline}, \code{train}, \code{evaluate} and \code{benchmark}.
+\code{train} uses \code{modeling}, \code{losses} and \code{metrics}; \code{evaluate} and \code{benchmark}
+load models through \code{inference}, which uses \code{modeling}; \code{report} uses \code{metrics} and
+\code{plotting}; the demo uses \code{inference} and \code{runs}. Every module that touches data or runs
+depends on \code{data} or \code{runs}, which in turn depend on \code{config} and \code{utils}. The
+pure-computation modules \code{losses}, \code{metrics}, \code{modeling} and \code{plotting} have no
+dependency on configuration files.
+
+\paragraph{Tests.}
+The suite in \code{tests/} contains 65 offline tests that run on the CPU with a tiny, randomly
+initialised BERT (\cref{tab:tests}).
+
+\begin{table}[H]
+  \centering
+  \caption{Automated tests.}
+  \label{tab:tests}
+  \small
+  \begin{tabularx}{\textwidth}{lr>{\raggedright\arraybackslash}X}
+    \toprule
+    File & Tests & What is checked \\
+    \midrule
+    \code{test\_data.py} & 18 & Text normalisation and hashing, drop reasons, de-duplication and conflicting labels, stratified split, leakage detection between splits, synthetic and sample-Kaggle pipelines, pilot subset \\
+    \code{test\_losses.py} & 12 & MSE and Smooth~L1 match PyTorch, finite gradients, wrong shapes rejected \\
+    \code{test\_metrics.py} & 12 & Reference example (MAE = MSE = 2/3, $R^2$ = 0.75), NaN/Inf, batch of one \\
+    \code{test\_modeling.py} & 11 & Forward/backward pass, float32 labels, \code{compute\_loss}, the transformers-5 LayerNorm bug, precision choice on T4/A100/H100, end-to-end training \\
+    \code{test\_linear\_head.py} & 7 & Linear-head structure, save and reload, stable run IDs, train $\to$ lock $\to$ test $\to$ report flow \\
+    \code{test\_inference.py} & 5 & Batched and single prediction, empty input and missing checkpoint, the full baseline $\to$ lock $\to$ test $\to$ report protocol, demo model listing, no overwrite of a conflicting run \\
+    \midrule
+    Total & 65 & \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+% ---------------------------------------------------------------------
+\section{Folder structure}
+\label{sec:folders}
+
+\begin{Verbatim}[fontsize=\scriptsize, formatcom=\treefont, frame=single, rulecolor=\color{black!25}]
+CSW/
+├── README.md                       Installation, usage, Colab, troubleshooting
+├── PROJECT_PLAN_YELP_REGRESSION.md Initial project plan
+├── THIRD_PARTY_NOTICES.md          Licences of the reference code
+├── pyproject.toml                  Package definition (yelp-regression)
+├── requirements.txt                Dependencies
+├── requirements-lock.txt           Tested versions
+├── .gitignore                      Blocks data, weights and tokens
+├── configs/                        One profile per file
+│   ├── smoke.yaml                  Synthetic 100/25/25 data, 5 steps, pipeline check only
+│   ├── pilot.yaml                  8k/1k/1k subset of main, GPU check
+│   └── main.yaml                   Main experiments, 40k/5k/5k
+├── src/yelp_regression/            Main package (16 modules, Section 9)
+├── tests/                          65 offline tests (pytest)
+├── demo/app.py                     Gradio demo
+├── notebooks/
+│   ├── colab_runner.ipynb          Colab: download data, run E01-E08, lock, test, report
+│   └── colab_followup_linear_head.ipynb   Colab: follow-up E09-E11
+├── scripts/
+│   ├── make_colab_bundle.py        Packs the code into dist/yelp_regression_code.zip
+│   └── build_colab_notebook.py     Generates the two notebooks
+├── docs/
+│   ├── README.md                   Documentation index
+│   ├── define/   design/           Define and Design documents (lecturer's format)
+│   ├── report_latex/               This report (LaTeX sources and PDF)
+│   ├── BAO_CAO_DU_AN.md            Vietnamese results report
+│   ├── EXPERIMENT_PROTOCOL.md      Evaluation protocol
+│   ├── IMPLEMENTATION_STATUS.md    Implementation log and fixed bugs
+│   └── SOURCES.md                  References
+├── data/                           [not in Git] raw/ (Kaggle JSON), processed/<profile>/
+├── artifacts/<profile>/<run_id>/   [not in Git] best_model/ or baseline.joblib
+├── results/<profile>/
+│   ├── <run_id>/                   [not in Git] status, metrics, predictions, training history
+│   ├── PROTOCOL_LOCK_<suite>.json  [not in Git] protocol lock files
+│   ├── eda/                        [in Git] EDA statistics and figures
+│   └── summary/                    [in Git] tables, charts, comparisons (no error examples)
+└── dist/                           [not in Git] zip bundle for Colab
+\end{Verbatim}
+
+\paragraph{Conventions.}
+All generated files live under \code{data/}, \code{artifacts/}, \code{results/} and \code{dist/},
+separate from the source code; these folders can be moved to Google Drive with the variables
+\code{YELP\_DATA\_DIR}, \code{YELP\_ARTIFACTS\_DIR} and \code{YELP\_RESULTS\_DIR}. A run folder is named
+by its run ID, for example \code{E04\_roberta\_mse\_s42\_4199ddac}: experiment, model (with the suffix
+\code{-linhead} for the linear head), loss, seed and an 8-character hash of the full configuration.
+Only code, documents and \emph{aggregate} results (\code{results/main/\{eda,summary\}}) are committed;
+following the Yelp terms, data, per-review predictions and model weights are not.
+
+% ---------------------------------------------------------------------
+\section{Data flow}
+\label{sec:dataflow}
+
+\subsection{End-to-end flow}
+\Cref{fig:dataflow} follows the data from the raw Kaggle file to the summary tables.
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      font=\scriptsize,
+      box/.style={draw=black!70, rounded corners=2pt, fill=white, align=center,
+                  minimum height=0.8cm, text width=#1, inner sep=2pt},
+      box/.default=4.4cm,
+      store/.style={box=#1, fill=blue!6},
+      store/.default=4.4cm,
+      dec/.style={draw=black!70, diamond, aspect=2.4, fill=yellow!10, align=center, inner sep=0pt, text width=1.9cm},
+      arr/.style={-{Stealth[length=4pt]}, black!75, semithick},
+      note/.style={font=\tiny\itshape, align=left, text=black!70},
+    ]
+    % left column: data preparation
+    \node[font=\scriptsize\bfseries] at (2.4,0.75) {Data preparation (\textmd{\texttt{data}})};
+    \node[store] (raw) at (2.4,0) {Kaggle JSONL, 6{,}990{,}280 lines};
+    \node[box] (cand) at (2.4,-1.5) {Candidates (line number, rating, 64-bit hash)};
+    \node[box] (uniq) at (2.4,-3.0) {6{,}972{,}254 unique reviews};
+    \node[box] (idx) at (2.4,-4.5) {40k / 5k / 5k selected line numbers};
+    \node[store] (pq) at (2.4,-6.0) {\code{train/val/test.parquet}\\+ \code{manifest.json} (fingerprints)};
+    \node[store=2.6cm] (edaout) at (2.4,-8.0) {\code{eda} $\to$ \code{results/main/eda/}};
+    \draw[arr] (raw) -- node[note, right]{pass 1: validate rows, hash text} (cand);
+    \draw[arr] (cand) -- node[note, right]{drop 15{,}313 duplicates and\\2{,}713 conflicting rows} (uniq);
+    \draw[arr] (uniq) -- node[note, right]{stratified by rating, seed 42} (idx);
+    \draw[arr] (idx) -- node[note, right]{pass 2: re-read selected lines only} (pq);
+    \draw[arr] (pq) -- (edaout);
+    % right column: modelling and evaluation
+    \node[font=\scriptsize\bfseries] at (11.0,0.75) {Training, evaluation and reporting};
+    \node[box=4.6cm] (tr) at (11.0,0) {Train baseline or Transformer\\(train + validation splits only)};
+    \node[store=4.6cm] (best) at (11.0,-1.35) {\code{best\_model/}, \code{val\_metrics.json}};
+    \node[dec] (rel) at (11.0,-2.85) {Reload: val MAE\\matches?};
+    \node[box=1.3cm, fill=red!8] (fail) at (14.6,-2.85) {FAILED};
+    \node[box=4.6cm] (lock) at (11.0,-4.35) {\code{lock}: \code{PROTOCOL\_LOCK\_<suite>.json}};
+    \node[box=4.6cm] (test) at (11.0,-5.45) {\code{test}: exactly once per run\\\code{test\_predictions.csv}, \code{test\_metrics.json}};
+    \node[box=4.6cm] (chk) at (11.0,-6.6) {Recompute metrics from CSV and compare};
+    \node[box=4.6cm] (bm) at (11.0,-7.55) {\code{benchmark}: \code{efficiency.json}};
+    \node[store=4.6cm] (sum) at (11.0,-8.6) {\code{report} $\to$ \code{results/main/summary/}};
+    \node[box=1.9cm, fill=green!8] (use) at (14.75,-1.35) {\code{inference}\\and demo};
+    \draw[arr] (pq.east) -- ++(2.6,0) |- (tr.west);
+    \draw[arr] (tr) -- (best);
+    \draw[arr] (best) -- (rel);
+    \draw[arr] (rel) -- node[note, above]{no} (fail);
+    \draw[arr] (rel) -- node[note, right]{yes} (lock);
+    \draw[arr] (lock) -- (test);
+    \draw[arr] (test) -- (chk);
+    \draw[arr] (chk) -- (bm);
+    \draw[arr] (bm) -- (sum);
+    \draw[arr] (best) -- (use);
+  \end{tikzpicture}
+  \caption{End-to-end data flow. Shaded boxes are stored files. The test split is read only after the
+    lock, and only once per run.}
+  \label{fig:dataflow}
+\end{figure}
+
+\subsection{One Transformer training run}
+\begin{enumerate}
+  \item \code{runs.init\_run} creates the run folder from the run ID. A \code{COMPLETE} run is skipped; a
+        \code{RUNNING} or \code{FAILED} run is continued only with an explicit \code{--resume}.
+  \item The training and validation splits are loaded and tokenised (at most 128 tokens).
+  \item \code{RegressionTrainer} trains for 3 epochs with the MSE or Smooth~L1 loss. After every epoch it
+        computes validation MAE and saves a checkpoint.
+  \item The checkpoint with the lowest validation MAE is saved as \code{best\_model/} (safetensors weights,
+        tokenizer and metadata).
+  \item \code{best\_model/} is reloaded from disk and re-scored on the validation split. If the result
+        matches the in-training value within 0.01 MAE, \code{train\_status} becomes \code{COMPLETE};
+        otherwise the run is marked \code{FAILED}.
+  \item Intermediate checkpoints are deleted and \code{efficiency.json} is written.
+\end{enumerate}
+
+\subsection{Prediction (demo or CLI)}
+An empty input is rejected with ``Input text is empty''. Otherwise the text is tokenised (truncated at
+128 tokens) and scored by the saved model. The raw score is clipped to $[1,5]$, and the demo shows the
+raw score, the clipped score and the rounded number of stars.
+
+\subsection{Access to the test split}
+\begin{table}[H]
+  \centering
+  \caption{Which step may read which split.}
+  \label{tab:access}
+  \small
+  \begin{tabularx}{\textwidth}{l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X}
+    \toprule
+    Step & Training split & Validation split & Test split \\
+    \midrule
+    \code{data}, \code{eda} & Yes & Distribution checks only & Distribution checks only \\
+    \code{baseline}, \code{train} & Yes & Yes (checkpoint selection) & No \\
+    \code{run\_experiments --stage lock} & -- & Yes (records val MAE) & Fingerprint only \\
+    \code{evaluate --split test} & -- & -- & Yes, once, after the lock \\
+    \code{report} & -- & Yes & Stored results only \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+% ---------------------------------------------------------------------
+\section{Interfaces and APIs}
+\label{sec:interfaces}
+
+\subsection{Command-line interface}
+Every command has the form
+\[\text{\code{python -m yelp\_regression.<module> --config configs/<profile>.yaml ...}}\]
+and \code{--help} lists all options.
+
+\begin{table}[H]
+  \centering
+  \caption{Command-line tools.}
+  \label{tab:cli}
+  \small
+  \begin{tabularx}{\textwidth}{l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{4.0cm}}
+    \toprule
+    Command & Main options & Purpose \\
+    \midrule
+    \code{data} & \code{--raw-path}, \code{--force}, \code{--verify}, \code{--max-rows} & Build or verify the splits and the manifest \\
+    \code{eda} & \code{--models}, \code{--skip-tokenizers} & Data statistics \\
+    \code{baseline} & \code{--model mean|ridge}, \code{--tune-alpha}, \code{--seed} & Train one baseline \\
+    \code{train} & \code{--model bert|roberta|distilbert}, \code{--loss mse|smooth\_l1}, \code{--head native|linear}, \code{--seed}, \code{--resume}, \code{--max-steps} & Fine-tune one Transformer \\
+    \code{run\_experiments} & \code{--suite core|extension|linear\_head|all}, \code{--stage train|lock|test|status}, \code{--only}, \code{--seeds}, \code{--resume}, \code{--skip-benchmark} & Run a whole suite \\
+    \code{evaluate} & \code{--run-id}, \code{--split val|test}, \code{--device} & Score one run \\
+    \code{benchmark} & \code{--run-id}, \code{--device} & Latency and throughput \\
+    \code{report} & \code{--include-text-snippets} (laptop only) & Build \code{results/\allowbreak<profile>/\allowbreak summary/} \\
+    \code{inference} & \code{--model-dir}, \code{--text} (repeatable), \code{--device} & Score new reviews \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Python API}
+\noindent\begin{minipage}{\linewidth}
+\begin{lstlisting}[language=Python,keywordstyle=\color{blue!55!black},commentstyle=\color{black!55}]
+from yelp_regression.inference import load_predictor, predict_one
+
+predictor = load_predictor("artifacts/main/E04_roberta_mse_s42_4199ddac")  # Transformer or baseline
+predictor.predict(["Amazing food!", "Never again."])   # -> np.ndarray (float32), raw scores
+predict_one(predictor, "Great pizza but slow service")  # -> {"raw": ..., "clipped": ...}
+\end{lstlisting}
+\end{minipage}
+
+\begin{table}[H]
+  \centering
+  \caption{Main Python functions.}
+  \label{tab:api}
+  \small
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{8.2cm}>{\raggedright\arraybackslash}X}
+    \toprule
+    Function & Returns \\
+    \midrule
+    \code{load\_config(path, overrides=None)} & Configuration \code{dict}, merged with defaults and validated \\
+    \code{prepare\_data(cfg, raw\_path=None, force=False)} & Path of the processed-data folder \\
+    \code{train\_baseline(cfg, model)}; \code{train\_transformer(cfg, model\_alias, loss=None, seed=None, head=None, resume=False)} & \code{run\_id} \\
+    \code{evaluate\_run(cfg, run\_id, split)} & Metric \code{dict}; the test split is refused before the lock \\
+    \code{build\_report(cfg)} & Path of the \code{summary/} folder \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Demo interface}
+The Gradio demo has two inputs, an \emph{English review} text box and a \emph{model} drop-down (models
+present on disk; by default the main run with the lowest validation MAE; follow-up runs are labelled
+\code{[follow-up]}), and three outputs: the clipped score (e.g.\ \code{3.05 / 5}), the raw model output and
+the rounded star rating, which is for display only. The demo listens on \code{127.0.0.1}; a public link
+is created only with \code{--share}.
+
+\subsection{Configuration}
+\begin{table}[H]
+  \centering
+  \caption{Key configuration groups (values from \code{configs/main.yaml}).}
+  \label{tab:config}
+  \small
+  \begin{tabularx}{\textwidth}{l>{\raggedright\arraybackslash}X}
+    \toprule
+    Group & Important keys \\
+    \midrule
+    \code{data} & \code{source: kaggle}, \code{train\_size: 40000}, \code{val\_size: 5000}, \code{test\_size: 5000}, \code{split\_seed: 42} \\
+    \code{models} & \code{bert}, \code{roberta}, \code{distilbert}, mapped to Hugging Face model IDs \\
+    \code{training} & \code{max\_length: 128}, \code{train\_batch\_size: 8}, \code{gradient\_accumulation\_steps: 2}, \code{epochs: 3}, \code{learning\_rate: 2e-5}, \code{warmup\_ratio: 0.1}, \code{precision: auto}, \code{loss: mse}, \code{head: native}, \code{best\_metric: mae} \\
+    \code{baseline} & \code{tfidf.ngram\_range: [1, 2]}, \code{max\_features: 50000}, \code{ridge\_alpha: 1.0} \\
+    \code{evaluation} & \code{clip\_min: 1.0}, \code{clip\_max: 5.0} \\
+    \code{benchmark} & \code{n\_warmup: 10}, \code{n\_latency: 100}, \code{throughput\_batch\_size: 32} \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+{\raggedright Environment variables: \code{YELP\_PROJECT\_ROOT}, \code{YELP\_DATA\_DIR}, \code{YELP\_ARTIFACTS\_DIR},
+\code{YELP\_RESULTS\_DIR}, \code{YELP\_RAW\_REVIEW\_PATH}, and \code{HF\_HUB\_OFFLINE=1} for offline runs.\par}
+
+\subsection{Files exchanged between modules}
+\begin{table}[H]
+  \centering
+  \caption{File formats.}
+  \label{tab:files}
+  \small
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.5cm}>{\raggedright\arraybackslash}X}
+    \toprule
+    File & Main content \\
+    \midrule
+    \code{manifest.json} & \code{counts}, \code{rating\_distribution}, \code{split\_fingerprints}, \code{manifest\_fingerprint}, \code{overlap\_check}, \code{cleaning}, \code{raw\_file} (size, SHA-256) \\
+    \code{status.json} & \code{run\_id}, \code{experiment\_id}, \code{model\_alias}, \code{loss}, \code{head}, \code{seed}, \code{spec\_hash}, \code{train\_status} and \code{test\_status} (PENDING / RUNNING / COMPLETE / FAILED / NOT\_RUN), \code{precision}, \code{model\_revision}, \code{best\_checkpoint}, \code{reload\_check}, \code{resumed\_from}, timestamps \\
+    \code{*\_predictions.csv} & \code{sample\_id}, \code{y\_true}, \code{y\_pred\_raw}, \code{y\_pred\_clipped}, \code{residual} \\
+    \code{*\_metrics.json} & \code{n\_samples}, \code{raw\{mae, mse, rmse, r2\}}, \code{clipped\{...\}}, \code{out\_of\_range\_rate}, \code{spearman}, \code{within\_0\_5}, \code{within\_1\_0}, \code{by\_rating[]} \\
+    \code{PROTOCOL\_LOCK\_\allowbreak<suite>.json} & \code{runs[]} (run ID, spec hash, val MAE), \code{manifest\_fingerprint}, \code{test\_split\_fingerprint}, \code{selection\_rule}, \code{followup}, \code{locked\_after}, \code{locked\_at} \\
+    \code{best\_model/} & \code{model.safetensors}, \code{config.json}, tokenizer, \code{regression\_meta.json}; plus \code{regression\_head.\{json, safetensors\}} for the linear head \\
+    \code{efficiency.json} & \code{training\{train\_seconds, gpu\_name, precision, peak\_gpu\_memory\_mb, total\_params, resumed, ...\}}, \code{inference\{latency\_batch1\_*, throughput\_end\_to\_end, device\_name\}} \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+% ---------------------------------------------------------------------
+\section{Milestones}
+\label{sec:milestones}
+
+{\small
+\begin{xltabular}{\textwidth}{>{\raggedright\arraybackslash}p{2.3cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{4.1cm}>{\raggedright\arraybackslash}p{1.6cm}l}
+  \caption{Milestones (all dates in 2026).}\label{tab:milestones}\\
+  \toprule
+  Milestone & Content & Output or evidence & Date & Status \\
+  \midrule
+  \endfirsthead
+  \multicolumn{5}{l}{\footnotesize\itshape \Cref{tab:milestones}, continued}\\
+  \toprule
+  Milestone & Content & Output or evidence & Date & Status \\
+  \midrule
+  \endhead
+  \bottomrule
+  \endlastfoot
+  M0 Survey & Read the assignment; review two reference repositories (licences, reusable parts); fix the key decisions (Kaggle data, training on Colab) & \code{PROJECT\_PLAN\_\allowbreak YELP\_REGRESSION.md}, \code{docs/SOURCES.md}, \code{THIRD\_PARTY\_NOTICES.md} & 28 Nov & Done \\
+  M1 Skeleton & Package, three configuration profiles, CLI, offline tests & \code{pyproject.toml}, \code{configs/}, \code{tests/} & 28 Nov & Done \\
+  M2 Data & Process 6{,}990{,}280 reviews on Colab; 40k/5k/5k split; EDA & \code{manifest.json} (\code{fbe11965\ldots}), \code{results/main/eda/} & 28 Nov & Done \\
+  M3 Baselines & E01 mean, E02 TF-IDF + Ridge & Val MAE 1.261 / 0.611 & 28 Nov & Done \\
+  M4 Transformer pipeline & Smoke tests of BERT, RoBERTa and DistilBERT on the RTX 3050; fix transformers-5 issues & Stable smoke runs; LayerNorm regression test & 28 Nov & Done \\
+  M5 Main training & E03--E08 on Colab (NVIDIA L4, bf16) & 6 complete runs; reload differences $\le 2\times10^{-4}$ & 28 Nov & Done \\
+  M6 Test evaluation & Lock core and extension (12:47:24 / 12:47:26 UTC); test once (from 12:47:29 UTC); re-check on the laptop & 2 lock files, $8\times5{,}000$ predictions, recomputed metrics match & 28--29 Nov & Done \\
+  M7 Demo and documents & Gradio demo with E04; README, protocol, implementation log & \code{demo/app.py}, \code{docs/} & 29 Nov & Done \\
+  M8 Linear-head follow-up & Uniform linear head (29 Nov); E09 and E10 on the L4 (30 Nov); E11 interrupted and resumed on a T4; lock and test (4 Dec) & \code{linear\_head} lock file, head comparison & 29 Nov -- 4 Dec & Done \\
+  M9 Sharing & Publish on GitHub (public; code and aggregate results only) & Commits \code{17a04d8}, \code{39ad5c7}, \code{468beb3} & 4 Dec & Done \\
+  M10 Reporting & Results report; Define and Design documents in the lecturer's format; this English report & \code{docs/BAO\_CAO\_DU\_AN.md}, \code{docs/define/}, \code{docs/design/}, \code{docs/report\_latex/} & 4--6 Dec & Done \\
+  M11 Improvements (optional) & Seeds 43 and 44 (mean $\pm$ std); \code{max\_length} = 256 & -- & -- & Not started \\
+\end{xltabular}
+}
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      font=\scriptsize,
+      ms/.style={draw=black!70, rounded corners=2pt, fill=white, minimum width=0.9cm, minimum height=0.55cm},
+      arr/.style={-{Stealth[length=4pt]}, black!75, semithick},
+    ]
+    \node[ms] (m0) at (0,0) {M0};
+    \node[ms] (m1) at (1.4,0) {M1};
+    \node[ms] (m2) at (2.8,0.75) {M2};
+    \node[ms] (m3) at (4.2,0.75) {M3};
+    \node[ms] (m4) at (2.8,-0.75) {M4};
+    \node[ms] (m5) at (4.2,-0.75) {M5};
+    \node[ms] (m6) at (5.6,0) {M6};
+    \node[ms] (m7) at (7.0,0.75) {M7};
+    \node[ms] (m8) at (7.0,-0.75) {M8};
+    \node[ms] (m9) at (8.4,0) {M9};
+    \node[ms] (m10) at (9.8,0) {M10};
+    \node[ms, dashed] (m11) at (11.2,0) {M11};
+    \draw[arr] (m0) -- (m1);
+    \draw[arr] (m1) -- (m2); \draw[arr] (m2) -- (m3); \draw[arr] (m3) -- (m6);
+    \draw[arr] (m1) -- (m4); \draw[arr] (m4) -- (m5); \draw[arr] (m5) -- (m6);
+    \draw[arr] (m6) -- (m7); \draw[arr] (m7) -- (m9);
+    \draw[arr] (m6) -- (m8); \draw[arr] (m8) -- (m9);
+    \draw[arr] (m9) -- (m10); \draw[arr, dashed] (m10) -- (m11);
+  \end{tikzpicture}
+  \caption{Dependencies between milestones.}
+  \label{fig:milestones}
+\end{figure}
+
+% ---------------------------------------------------------------------
+\section{Technical risks}
+\label{sec:risks}
+
+Severity: \emph{High} = may corrupt the results or stop the project; \emph{Medium} = causes delay;
+\emph{Low} = inconvenience. The last column records what actually happened.
+
+{\small
+\begin{xltabular}{\textwidth}{l>{\raggedright\arraybackslash}p{3.6cm}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{3.0cm}}
+  \caption{Technical risks and mitigations.}\label{tab:risks}\\
+  \toprule
+  \# & Risk & Level & Mitigation & Occurred? \\
+  \midrule
+  \endfirsthead
+  \multicolumn{5}{l}{\footnotesize\itshape \Cref{tab:risks}, continued}\\
+  \toprule
+  \# & Risk & Level & Mitigation & Occurred? \\
+  \midrule
+  \endhead
+  \bottomrule
+  \endlastfoot
+  \multicolumn{5}{l}{\textit{Correctness of the results}} \\
+  R1 & Data leakage: duplicate reviews in both training and test data & High & Global de-duplication before splitting; ID and hash overlap checks between splits (= 0); automated tests & No (measured overlap 0) \\
+  R2 & Conflicting labels: same text, different ratings & Medium & Drop all such groups (1{,}319 groups, 2{,}713 rows) & Handled \\
+  R3 & Test-set peeking: choosing a model from test results & High & Validation-only selection; protocol lock; code refuses an unlocked or repeated test & No; the follow-up was designed after the test results and is labelled exploratory \\
+  R4 & Shape bug: $[B,1]$ and $[B]$ broadcast to $[B,B]$, giving a wrong loss without an error & High & \code{squeeze(-1)}; shape checks in the losses; batch-of-one tests & No \\
+  R5 & transformers 5 restores LayerNorm weights incorrectly when loading the best checkpoint (\code{gamma/beta} names) & High & Reload with \code{from\_pretrained}; always reload from disk and re-score validation (tolerance 0.01) & \textbf{Yes}, found in smoke tests and fixed; regression test \\
+  R6 & transformers 5 API changes (\code{warmup\_ratio} removed, loss scaling with gradient accumulation, \code{model\_revision} returns None) & Medium & Version-dependent compatibility code; explicit \code{loss\_is\_scaled\_for\_ga} flag; revision read from the cache & \textbf{Yes}, fixed \\
+  R7 & Fabricated or mixed results (numbers from other sources; raw mixed with clipped values) & High & Report reads stored files only; wrong-manifest runs excluded; metrics recomputed from CSV; \code{NOT\_RUN} for anything not run & No \\
+  R8 & Single seed: small differences may be noise & Medium & Descriptive conclusions only; seeds 43 and 44 proposed (M11) & Open \\
+  \midrule
+  \multicolumn{5}{l}{\textit{Infrastructure and resources}} \\
+  R9 & GPU out of memory (RTX 3050, 6\,GB) & Medium & Batch 8 $\times$ accumulation 2, \code{max\_length} 128; automatic batch reduction; main training on Colab & No (batch never reduced) \\
+  R10 & Out of RAM or disk with the 5\,GB file & Medium & Two streaming passes; only 64-bit hashes kept; model weights on Drive & No \\
+  R11 & Colab session interrupted during training & Medium & Checkpoints on Drive; \code{--resume}; a \code{RUNNING} status forces a deliberate resume & \textbf{Yes}: E11 resumed from \code{checkpoint-5000} \\
+  R12 & Colab GPU changes (no A100/L4, only T4); bf16 on a T4 is emulated & Medium & bf16 only with hardware support (compute capability $\ge 8$), fp16 on the T4; GPU recorded in \code{status.json}; efficiency compared on the same GPU only & \textbf{Yes}: the E11 resume used an older bundle with emulated bf16; results valid; code fixed \\
+  R13 & Hugging Face download failures (stalled Xet, DNS loss) & Medium & Resumable \code{curl -C -}, SHA-256 check, \code{HF\_HUB\_OFFLINE=1}; failed runs resumed with \code{--resume} & \textbf{Yes}, handled \\
+  R14 & Library conflicts (pandas built against numpy 1.x; pip downgrading numpy) & Low & Dedicated virtual environment; versions in \code{requirements-lock.txt} & \textbf{Yes}, fixed \\
+  R15 & Windows console in cp1252 breaks Vietnamese and special characters & Low & Force UTF-8 stdout in \code{setup\_logging} & \textbf{Yes}, fixed \\
+  \midrule
+  \multicolumn{5}{l}{\textit{Legal and security}} \\
+  R16 & Breaking the Yelp terms by publishing reviews & High & \code{.gitignore} blocks \code{data/}, prediction files and error examples; no review text in reports by default; file list checked before every push & No \\
+  R17 & Leaking the Kaggle token or a personal e-mail address & High & Token only in Colab Secrets; \code{kaggle.json}, \code{.env}, \code{*.token} git-ignored; GitHub no-reply e-mail for commits & Not in the repository \\
+  R18 & Licence violation for reference code & Medium & MIT-licensed repository: reference only, with attribution; unlicensed repository: no code copied & No \\
+\end{xltabular}
+}
+
+\paragraph{Remaining model limitations.} \Cref{tab:limits} summarises the limitations that remain after the experiments.
+\begin{table}[H]
+  \centering
+  \caption{Known limitations of the model (analysed in \cref{sec:errors,sec:discussion}).}
+  \label{tab:limits}
+  \small
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X}
+    \toprule
+    Limitation & Effect & Possible remedy \\
+    \midrule
+    36\,\% of reviews truncated at 128 tokens & Test MAE 0.436 for truncated vs.\ 0.373 for other reviews (E04) & \code{max\_length} = 256 (about 11\,\% truncated) \\
+    Subjective middle ratings & MAE 0.62 on 2--4 stars vs.\ 0.25 on 1 and 5 stars (E04) & Further analysis; an ordinal loss \\
+    Predictions outside $[1,5]$ & 20.9--36.5\,\% of validation predictions for the native-head MSE runs E03--E05 (19.8--36.5\,\% including E09--E11) & Report clipped metrics separately; a bounded output such as $1+4\,\sigma(z)$ (needs new runs) \\
+    Only 50k of 6.97\,M reviews used & Data may be under-used & More data with a stronger GPU \\
+    \bottomrule
+  \end{tabularx}
+\end{table}

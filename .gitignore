@@ -42,3 +42,18 @@ runs/
 .env
 kaggle.json
 *.token
+
+# LaTeX report: compiled PDF and build files stay local (the PDF title page lists team members)
+docs/report_latex/*.pdf
+docs/report_latex/*.aux
+docs/report_latex/*.log
+docs/report_latex/*.out
+docs/report_latex/*.toc
+docs/report_latex/*.bbl
+docs/report_latex/*.blg
+docs/report_latex/*.bcf
+docs/report_latex/*.run.xml
+docs/report_latex/*.fdb_latexmk
+docs/report_latex/*.fls
+docs/report_latex/*.xdv
+docs/report_latex/*.synctex.gz
